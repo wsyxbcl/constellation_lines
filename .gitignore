@@ -1,2 +1,27 @@
 /.DS_Store
 __pycache__
+
+# Python
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.venv/
+venv/
+
+# Rust
+/target/
+
+# Generated outputs
+output.jpg
+*_output.jpg
+*_overlay.png
+*_composite.png
+annotation.json
+style.json
+sky_mask.png
+
+# Local/private fixture material. Existing committed examples remain tracked.
+examples/private/
+examples/local/
+*.tmp

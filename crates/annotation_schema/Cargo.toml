@@ -1,0 +1,6 @@
+[package]
+name = "annotation_schema"
+version = "0.0.0"
+edition.workspace = true
+
+[dependencies]

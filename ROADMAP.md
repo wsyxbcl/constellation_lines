@@ -1,0 +1,308 @@
+# Roadmap: Single-Image Constellation Annotation Tool
+
+This file is the operational task tracker for this project.
+
+## Goal
+
+Build a maintainable single-image constellation annotation workflow for wide-angle astrophotography.
+
+The v1 product should let a photographer:
+
+1. solve an uncorrected RAW/JPEG pair with shared geometry;
+2. generate a stable `annotation.json` file;
+3. preview constellation lines, stars, labels, and diagnostics;
+4. mask the foreground so annotations only appear in the sky;
+5. tune overlay style interactively;
+6. export a finished composite image and optional transparent overlay.
+
+## Hard Constraints
+
+- The solver and renderer must be decoupled by `annotation.json`.
+- The Python solver should not render the final image in v1.
+- The Rust renderer must work without the GPUI app.
+- RAW and JPEG geometry may be assumed identical only when the user avoids crop, resize, rotation, lens correction, and perspective correction.
+- TPS should be a residual correction layer after a global projection model, not a replacement for the global model.
+- PyO3/Rust solver acceleration is optional and must be justified by profiling.
+- Source images must remain unmodified.
+
+## Target Architecture
+
+```text
+Python solver pipeline
+  RAW/JPEG geometry assumptions
+  star detection
+  plate solving
+  catalog matching
+  global projection fitting
+  optional TPS residual correction
+  annotation.json
+
+Rust headless renderer
+  edited JPEG/PNG
+  annotation.json
+  optional sky_mask.png
+  optional style.json
+  composite output
+  optional transparent overlay
+
+GPUI app
+  preview
+  layer toggles
+  mask editing
+  style controls
+  match diagnostics
+  export workflow
+```
+
+## Product Decisions Already Made
+
+- The primary use case is single-image finishing, not batch automation.
+- The initial lens scope is ordinary wide-angle astrophotography, not full-sky/fisheye-first solving.
+- The edited JPEG and RAW may be assumed to share geometry if the user follows strict no-correction rules.
+- Composite export is the primary output; overlay export is optional but should remain supported.
+- Rust is most useful first for schema, rendering, mask composition, and GPUI interaction.
+- Python remains the preferred v1 backend for astronomy libraries and calibration experiments.
+
+---
+
+## Agent Work
+
+### M0: Repository and Workspace Bootstrap
+
+- [x] Create the initial repository layout.
+- [x] Add `AGENTS.md` and `ROADMAP.md` to the repository root.
+- [x] Decide whether the initial repository is a Rust workspace with a `python/` subdirectory or a Python project with embedded Rust crates.
+- [x] Add minimal README describing the v1 architecture.
+- [x] Add `.gitignore` entries for Python caches, Rust build outputs, generated images, local RAW/JPEG fixtures, and virtual environments.
+- [x] Add a small `examples/` or `fixtures/` layout for reproducible sample inputs and outputs.
+
+Verification:
+
+- [x] Repository opens cleanly.
+- [x] `cargo metadata` works once Rust workspace files exist.
+- [x] Python package imports work once Python scaffolding exists.
+
+Verification notes:
+
+- `cargo metadata --format-version 1` passes and lists `annotation_schema`, `geometry_core`, and `render_core`.
+- `cargo fmt --all -- --check` passes.
+- `cargo test --workspace` passes with one bootstrap unit test per Rust crate.
+- `PYTHONPATH=python python -c "import solver_pipeline; print(solver_pipeline.__version__)"` prints `0.0.0-bootstrap`.
+
+### M1: Annotation Schema
+
+- [ ] Define `annotation.json` v0.1 schema.
+- [ ] Include schema version, image coordinate space, source geometry assumptions, plate solution, projection parameters, quality metrics, stars, constellation polylines, and debug residual data.
+- [ ] Define mask metadata separately from the source image.
+- [ ] Define optional style metadata without making style required for solving.
+- [ ] Add example `annotation.json` fixture.
+- [ ] Add schema roundtrip tests in Rust using `serde`.
+- [ ] Add Python-side schema generation tests or validation helpers.
+
+Verification:
+
+- [ ] Rust can parse and write the example `annotation.json` without losing required fields.
+- [ ] Python can emit JSON accepted by the Rust schema crate.
+- [ ] Coordinates and units are explicit in the fixture.
+
+### M2: Python Solver Decoupling
+
+- [ ] Identify all current Python drawing code and isolate it from the solving pipeline.
+- [ ] Preserve existing solving behavior while replacing final drawing with `annotation.json` output.
+- [ ] Keep RAW loading, star detection, catalog matching, projection fitting, and diagnostics in Python.
+- [ ] Add a CLI entry point such as `python -m solver_pipeline solve ...`.
+- [ ] Make the solver accept a RAW path and a render-image path.
+- [ ] Record geometry assumptions and image dimensions in output JSON.
+- [ ] Emit debug residual data for matched stars.
+
+Verification:
+
+- [ ] Running the solver on a fixture produces `annotation.json`.
+- [ ] Existing solved star coordinates are comparable to the previous Python output.
+- [ ] No final composite image is drawn by the Python solver.
+
+### M3: Global Projection and Line Sampling Cleanup
+
+- [ ] Normalize internal angle units and document them.
+- [ ] Make global projection parameters explicit in the schema.
+- [ ] Sample constellation lines on the sky or in a documented projection-safe manner.
+- [ ] Avoid slope-based line splitting that fails for vertical segments.
+- [ ] Store final constellation polylines as render-image pixel coordinates.
+- [ ] Keep enough metadata to regenerate or debug the polylines later.
+
+Verification:
+
+- [ ] Vertical and near-vertical constellation segments render without division-by-zero issues.
+- [ ] Polyline points stay within expected image bounds or are clipped by the renderer.
+- [ ] The same input solution generates deterministic line samples.
+
+### M4: TPS Residual Correction
+
+- [ ] Keep the global projection model as the base transform.
+- [ ] Fit TPS over residuals from matched control stars.
+- [ ] Add outlier rejection before TPS fitting.
+- [ ] Add smoothing or regularization controls.
+- [ ] Store residual metrics before and after TPS.
+- [ ] Store control-point inclusion/exclusion status in debug data.
+- [ ] Apply TPS to sampled constellation polylines.
+
+Verification:
+
+- [ ] `rms_after_tps_px` is reported when TPS is enabled.
+- [ ] Disabling an outlier changes the TPS fit predictably.
+- [ ] TPS can be disabled and the renderer still works with the global projection output.
+
+### M5: Rust Headless Renderer
+
+- [ ] Create a Rust crate for annotation schema types.
+- [ ] Create a Rust crate for headless rendering.
+- [ ] Load edited JPEG/PNG images.
+- [ ] Load `annotation.json`.
+- [ ] Render constellation polylines with anti-aliasing.
+- [ ] Render star dots and optional labels.
+- [ ] Support style configuration: line width, opacity, color, glow, label size, label visibility, star dot size.
+- [ ] Export a composite image.
+- [ ] Export an optional transparent overlay.
+- [ ] Preserve or document color-profile and metadata behavior.
+
+Verification:
+
+- [ ] `cargo test --workspace` passes.
+- [ ] A CLI command can render a fixture annotation onto a fixture image.
+- [ ] Composite and overlay outputs are generated deterministically enough for smoke tests.
+
+### M6: Mask-Aware Overlay Composition
+
+- [ ] Define sky/overlay mask semantics: white shows overlay, black hides overlay.
+- [ ] Load optional mask image.
+- [ ] Apply mask alpha during overlay composition.
+- [ ] Add configurable feathering.
+- [ ] Add mask inversion for troubleshooting.
+- [ ] Add tests for alpha composition behavior.
+
+Verification:
+
+- [ ] Overlay is hidden in black mask regions.
+- [ ] Overlay is visible in white mask regions.
+- [ ] Feathering changes only mask edges and does not mutate source images.
+
+### M7: Minimal GPUI Viewer
+
+- [ ] Create a minimal GPUI app.
+- [ ] Open a render image.
+- [ ] Open `annotation.json`.
+- [ ] Display the image with overlay preview.
+- [ ] Add layer toggles for constellation lines, stars, labels, residual vectors, and mask.
+- [ ] Add basic pan and zoom.
+- [ ] Add export actions for composite and overlay.
+- [ ] Keep the renderer reusable outside GPUI.
+
+Verification:
+
+- [ ] The app opens a fixture image and annotation.
+- [ ] Layer toggles update the preview.
+- [ ] Exported files match the headless renderer's expected behavior.
+
+### M8: Mask Editing in GPUI
+
+- [ ] Add polygon sky selection.
+- [ ] Add brush add/erase tools.
+- [ ] Add mask opacity preview.
+- [ ] Add feather radius control.
+- [ ] Save and reload `sky_mask.png`.
+- [ ] Keep mask editing non-destructive.
+
+Verification:
+
+- [ ] A user can create a sky mask from scratch.
+- [ ] Saved masks reload and produce the same overlay visibility.
+- [ ] Source JPEG remains unchanged.
+
+### M9: Interactive Match Diagnostics
+
+- [ ] Display detected stars and catalog stars as separate layers.
+- [ ] Display matched star pairs.
+- [ ] Display residual vectors.
+- [ ] Allow disabling a bad matched control point.
+- [ ] Allow re-running residual/TPS correction after match usage changes.
+- [ ] Persist match usage state in `annotation.json` or a companion edit file.
+
+Verification:
+
+- [ ] Disabling a control point updates diagnostics.
+- [ ] Re-export uses the updated control-point set.
+- [ ] Debug data remains inspectable after edits.
+
+### M10: Style and Export Polish
+
+- [ ] Add UI controls for line width, opacity, color, glow, star dot size, label size, and label visibility.
+- [ ] Add style presets.
+- [ ] Save style settings separately from solving data when appropriate.
+- [ ] Add export path selection.
+- [ ] Add clear success/failure messages.
+
+Verification:
+
+- [ ] Style changes update preview without re-running the solver.
+- [ ] Composite export reflects the active style and mask.
+- [ ] Overlay export remains available.
+
+### M11: Profiling and Optional Rust Solver Kernels
+
+- [ ] Profile the Python solver on representative images.
+- [ ] Record timings for RAW loading, star detection, plate solving, optimization, TPS fitting, and JSON export.
+- [ ] Identify whether projection math or residual calculation is a real bottleneck.
+- [ ] If justified, move pure math kernels into `geometry_core` first.
+- [ ] Add golden tests comparing Rust geometry results against Python/Astropy fixtures.
+- [ ] Add PyO3 wrappers only after pure Rust kernels are stable.
+
+Verification:
+
+- [ ] Profiling notes identify measured bottlenecks.
+- [ ] Rust acceleration is not added without a measurable target.
+- [ ] Golden tests protect solver behavior before replacing Python internals.
+
+### M12: Packaging and Documentation
+
+- [ ] Document the required RAW/JPEG geometry rules.
+- [ ] Document the v1 workflow.
+- [ ] Document CLI usage for the solver and renderer.
+- [ ] Document GPUI usage for preview, masks, style, and export.
+- [ ] Add platform notes for Linux/Wayland first.
+- [ ] Add packaging notes for Windows and macOS later.
+- [ ] Document known limitations.
+
+Verification:
+
+- [ ] A new user can follow the README to generate a composite output from a sample image.
+- [ ] Limitations are explicit and not hidden in implementation details.
+
+---
+
+## User Work
+
+- [x] Choose the repository/project name: `constellation-lines`.
+- [ ] Choose the license and verify licenses for bundled star catalogs and constellation-line data.
+- [x] Provide at least one representative RAW/JPEG pair with identical geometry for fixtures or private testing.
+- [x] Decide whether sample images can be committed, stored externally, or kept private: existing samples can remain in the repository.
+- [ ] Decide default visual style: line color, opacity, label language, label density, and glow.
+- [ ] Decide whether the first GPUI version should invoke the Python solver or only open existing `annotation.json` files.
+- [ ] Decide whether the app should bundle a Python environment eventually or require the user to configure one.
+- [ ] Decide whether masks should be stored as PNG files, embedded in a project file, or both.
+- [ ] Decide which operating system is the primary packaging target after Linux/Wayland development.
+
+---
+
+## Future Work
+
+- Add full project files that bundle image paths, annotation data, mask path, style settings, and export settings.
+- Add batch mode after the single-image workflow is stable.
+- Add richer star catalog and constellation-label options.
+- Add manual star-pair creation for difficult images.
+- Add horizon/foreground-aware label placement.
+- Add SVG/PDF vector overlay export.
+- Add richer color-management support and ICC preservation controls.
+- Add GPU-accelerated preview if CPU rendering becomes too slow.
+- Explore a full Rust solver only if Python packaging or performance becomes the primary product risk.
+- Explore PyO3 acceleration for projection/TPS math only after profiling and golden tests exist.
+- Explore richer embedded terminal or subprocess progress panes if the GPUI app later invokes long-running solver commands directly.
