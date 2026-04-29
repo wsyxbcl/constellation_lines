@@ -113,19 +113,28 @@ Verification notes:
 
 ### M2: Python Solver Decoupling
 
-- [ ] Identify all current Python drawing code and isolate it from the solving pipeline.
-- [ ] Preserve existing solving behavior while replacing final drawing with `annotation.json` output.
-- [ ] Keep RAW loading, star detection, catalog matching, projection fitting, and diagnostics in Python.
-- [ ] Add a CLI entry point such as `python -m solver_pipeline solve ...`.
-- [ ] Make the solver accept a RAW path and a render-image path.
-- [ ] Record geometry assumptions and image dimensions in output JSON.
-- [ ] Emit debug residual data for matched stars.
+- [x] Identify all current Python drawing code and isolate it from the solving pipeline.
+- [x] Preserve existing solving behavior while replacing final drawing with `annotation.json` output.
+- [x] Keep RAW loading, star detection, catalog matching, projection fitting, and diagnostics in Python.
+- [x] Add a CLI entry point such as `python -m solver_pipeline solve ...`.
+- [x] Make the solver accept a RAW path and a render-image path.
+- [x] Record geometry assumptions and image dimensions in output JSON.
+- [x] Emit debug residual data for matched stars.
 
 Verification:
 
 - [ ] Running the solver on a fixture produces `annotation.json`.
 - [ ] Existing solved star coordinates are comparable to the previous Python output.
-- [ ] No final composite image is drawn by the Python solver.
+- [x] No final composite image is drawn by the Python solver.
+
+Verification notes:
+
+- `PYTHONPATH=python python -m pytest python` passes with default tests that do not require RAW files, `rawpy`, or `tetra3`.
+- `cargo test --workspace` passes.
+- `cargo fmt --all -- --check` passes.
+- `cargo clippy --workspace --all-targets -- -D warnings` passes.
+- The M2 solve path is JSON-only and uses atomic output replacement.
+- Manual RAW smoke command attempted with explicit `--focal-length-mm`, but this environment is missing `rawpy`; fixture solve verification remains pending.
 
 ### M3: Global Projection and Line Sampling Cleanup
 

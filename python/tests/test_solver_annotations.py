@@ -1,0 +1,108 @@
+import json
+
+from solver_pipeline.annotation import SCHEMA_VERSION
+from solver_pipeline.annotations import (
+    ImageInfo,
+    PlateSolution,
+    ProjectionInfo,
+    SampledLine,
+    SourceGeometry,
+    SolverResult,
+    build_annotation_document,
+)
+from solver_pipeline.pipeline import write_json_atomic
+
+
+def fake_result() -> SolverResult:
+    return SolverResult(
+        image=ImageInfo(
+            width_px=1000,
+            height_px=667,
+            render_image_path="render.jpg",
+        ),
+        source_geometry=SourceGeometry(
+            raw_path="source.CR3",
+            render_image_path="render.jpg",
+            raw_width_px=1200,
+            raw_height_px=800,
+        ),
+        plate_solution=PlateSolution(
+            center_ra_deg=84.0,
+            center_dec_deg=22.0,
+            roll_deg=12.5,
+            solver="tetra3",
+            matched_star_count=2,
+        ),
+        projection=ProjectionInfo(
+            focal_length_mm=20.5,
+            k=1.0,
+            pixel_size_mm=0.006,
+            center_x_px=499.5,
+            center_y_px=333.0,
+        ),
+        constellation_lines=[
+            SampledLine(
+                id="line-1",
+                constellation=None,
+                from_catalog_id=None,
+                to_catalog_id=None,
+                points_px=[
+                    {"x": 1.0, "y": 2.0},
+                    {"x": 3.0, "y": 4.0},
+                ],
+                visible=True,
+            )
+        ],
+        solver_messages=[
+            "matched star coordinates omitted: solve crop coordinates are not render-image pixels"
+        ],
+    )
+
+
+def test_build_annotation_document_uses_m1_shape_without_mask_or_style():
+    annotation = build_annotation_document(fake_result())
+
+    assert annotation["schema_version"] == SCHEMA_VERSION
+    assert "mask" not in annotation
+    assert "style" not in annotation
+    assert {
+        "schema_version",
+        "metadata",
+        "image",
+        "source_geometry",
+        "plate_solution",
+        "projection",
+        "quality",
+        "stars",
+        "constellations",
+        "diagnostics",
+    }.issubset(annotation)
+
+
+def test_projection_parameters_are_typed_ptgui_values():
+    annotation = build_annotation_document(fake_result())
+
+    assert annotation["projection"]["model"] == "ptgui_fisheye"
+    assert annotation["projection"]["parameters"] == {
+        "focal_length_mm": 20.5,
+        "k": 1.0,
+        "pixel_size_mm": 0.006,
+    }
+
+
+def test_ambiguous_match_coordinates_leave_star_arrays_empty_with_message():
+    annotation = build_annotation_document(fake_result())
+
+    assert annotation["stars"] == {"detected": [], "catalog": [], "matches": []}
+    assert "solve crop coordinates" in annotation["diagnostics"]["solver_messages"][0]
+
+
+def test_write_json_atomic_replaces_destination_with_parseable_json(tmp_path):
+    output_path = tmp_path / "annotation.json"
+    output_path.write_text("old-content", encoding="utf-8")
+
+    write_json_atomic(output_path, build_annotation_document(fake_result()))
+
+    written = json.loads(output_path.read_text(encoding="utf-8"))
+    assert written["schema_version"] == SCHEMA_VERSION
+    assert not list(tmp_path.glob("*.tmp"))
