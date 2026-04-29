@@ -91,19 +91,25 @@ Verification notes:
 
 ### M1: Annotation Schema
 
-- [ ] Define `annotation.json` v0.1 schema.
-- [ ] Include schema version, image coordinate space, source geometry assumptions, plate solution, projection parameters, quality metrics, stars, constellation polylines, and debug residual data.
-- [ ] Define mask metadata separately from the source image.
-- [ ] Define optional style metadata without making style required for solving.
-- [ ] Add example `annotation.json` fixture.
-- [ ] Add schema roundtrip tests in Rust using `serde`.
-- [ ] Add Python-side schema generation tests or validation helpers.
+- [x] Define `annotation.json` v0.1 schema.
+- [x] Include schema version, image coordinate space, source geometry assumptions, plate solution, projection parameters, quality metrics, stars, constellation polylines, and debug residual data.
+- [x] Define mask metadata separately from the source image.
+- [x] Define optional style metadata without making style required for solving.
+- [x] Add example `annotation.json` fixture.
+- [x] Add schema roundtrip tests in Rust using `serde`.
+- [x] Add Python-side schema generation tests or validation helpers.
 
 Verification:
 
-- [ ] Rust can parse and write the example `annotation.json` without losing required fields.
-- [ ] Python can emit JSON accepted by the Rust schema crate.
-- [ ] Coordinates and units are explicit in the fixture.
+- [x] Rust can parse and write the example `annotation.json` without losing required fields.
+- [x] Python can emit JSON accepted by the Rust schema crate.
+- [x] Coordinates and units are explicit in the fixture.
+
+Verification notes:
+
+- `cargo fmt --all -- --check` passes.
+- `cargo test --workspace` passes, including Rust fixture parse/roundtrip, optional mask/style, enum failure, extra-field tolerance, and `validate_basic()` tests.
+- `PYTHONPATH=python python -m pytest python` passes for the Python annotation helper.
 
 ### M2: Python Solver Decoupling
 
