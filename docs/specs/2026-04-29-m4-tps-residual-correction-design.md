@@ -16,9 +16,9 @@ into Python and must not change the `annotation.json` v0.1 required structure.
 ## Design Goal
 
 Add optional thin-plate spline residual correction over matched control stars and
-apply it to sampled constellation line points. The solver should report residual
-metrics before and after TPS, record which control points were used, and keep enough
-diagnostics to explain why TPS was skipped or degraded.
+apply it before M3 vector shortening. The solver should report residual metrics before
+and after TPS, record which control points were used, and keep enough diagnostics to
+explain why TPS was skipped or degraded.
 
 M4 success is not "perfect alignment". Success is a stable, testable correction layer
 whose inputs, outputs, skip reasons, and residual metrics are visible in
@@ -36,11 +36,11 @@ can be represented in render-image pixel coordinates, compute:
 - residual vector `observed - predicted`.
 
 Reject obvious outliers with a simple deterministic residual cutoff, fit separate TPS
-surfaces for `dx` and `dy`, then apply the fitted residual warp to already-sampled
-constellation line points.
+surfaces for `dx` and `dy`, then apply the fitted residual warp to global-projected
+constellation endpoints before final vector shortening.
 
-This is the recommended M4 path because it keeps projection, sampling, and residual
-correction separated while producing a useful vertical slice.
+This is the recommended M4 path because it keeps projection, residual correction, and
+final line shortening separated while producing a useful vertical slice.
 
 ### Alternative: Store TPS Metrics Only
 
@@ -67,8 +67,8 @@ M4 includes:
   coordinates.
 - Computing residual metrics before and after TPS for the control set.
 - Deterministic outlier rejection before fitting TPS.
-- Applying TPS to sampled constellation line `points_px` when TPS is enabled and fit
-  successfully.
+- Applying TPS to global-projected constellation endpoints before M3 vector
+  shortening when TPS is enabled and fit successfully.
 - Recording TPS decisions and metrics in existing diagnostics/debug fields.
 - Adding focused unit tests that do not require real RAW files, `rawpy`, or `tetra3`.
 - Keeping CLI smoke behavior stable when TPS is not enabled.
@@ -90,16 +90,21 @@ M4 must not add required schema fields. Existing required fields remain unchange
 TPS information should be emitted through fields that already exist or are optional in
 the M1 schema:
 
-- `quality.rms_error_px` remains the base/global residual metric when available.
-- Optional quality/debug entries may record TPS metrics if the schema already allows
-  them.
+- `quality.rms_before_tps_px` records the global-projection residual metric when
+  available.
+- `quality.rms_after_tps_px` records the residual metric after TPS when TPS is fitted.
+- `quality.max_residual_px` records the maximum residual considered by the M4 quality
+  calculation.
 - `diagnostics.solver_messages` records stable, machine-readable TPS decisions.
+- `diagnostics.tps_control_points` may record optional control-point debug entries;
+  the M1 Rust type already defines this field as `Option<Vec<Value>>`.
 - Existing residual vector diagnostics may include before/after information only if
   it fits the existing schema.
 
-If the current schema cannot represent a useful TPS metric without becoming vague,
-prefer `diagnostics.solver_messages` for M4 and defer richer schema evolution to a
-future annotation version.
+Do not introduce undefined quality or diagnostics fields. If the current schema cannot
+represent a useful TPS detail without becoming vague, prefer
+`diagnostics.solver_messages` for M4 and defer richer schema evolution to a future
+annotation version.
 
 ## Coordinate Rules
 
@@ -132,11 +137,16 @@ M4 uses deterministic filtering only.
 Suggested minimum rules:
 
 - require at least `min_control_points` usable control points before fitting;
-- default `min_control_points = 6`;
+- hard minimum `min_control_points = 6`;
+- default `min_control_points = 12` to reduce early overfitting risk;
 - reject non-finite predicted, observed, or residual values;
 - compute residual length in pixels;
 - reject points above a configured residual cutoff;
 - default cutoff can be conservative, for example `max_control_residual_px = 150.0`.
+
+The `150.0` pixel cutoff is an M4 temporary heuristic. A later calibration milestone
+should consider an image-diagonal-relative threshold once real residual distributions
+are better understood.
 
 Stable diagnostics should report counts:
 
@@ -162,15 +172,18 @@ corrected_x = x + tps_dx(x, y)
 corrected_y = y + tps_dy(x, y)
 ```
 
-M4 may use SciPy if available in the solver environment. Imports should be lazy so
-default pytest does not require SciPy unless TPS-specific tests exercise it. If SciPy
-is unavailable and TPS is requested, the CLI must fail or skip clearly:
+M4 may use SciPy if available in the solver environment. Imports must be lazy:
+
+- if TPS is not enabled, do not import SciPy;
+- if TPS is enabled and SciPy is unavailable, write global-only schema-valid
+  annotation JSON and record a clear skip reason;
+- never silently claim TPS was applied when it was not.
+
+Required skip diagnostic:
 
 ```text
 tps: skipped reason=scipy_unavailable
 ```
-
-Do not silently emit uncorrected output while claiming TPS was applied.
 
 ## CLI Behavior
 
@@ -189,7 +202,7 @@ quality is understood.
 Optional tuning flags may be added only if they are used by tests and diagnostics:
 
 ```bash
---tps-min-control-points 6
+--tps-min-control-points 12
 --tps-max-control-residual-px 150
 ```
 
@@ -197,28 +210,46 @@ If the user enables TPS and there are not enough usable control points, the solv
 should still write schema-valid global-only annotation JSON and record:
 
 ```text
-tps: skipped reason=insufficient_control_points usable=4 required=6
+tps: skipped reason=insufficient_control_points usable=4 required=12
 ```
 
 ## Applying TPS To Lines
 
-M4 applies TPS after M3 line sampling:
+M4 applies TPS before M3 vector line shortening:
 
 ```text
-global projection -> two-point line sampling -> optional TPS warp on points_px
+global projection endpoints
+  -> optional TPS warp endpoints
+  -> M3 vector line shortening in final render-image px
+  -> constellations.lines[].points_px
 ```
 
-This keeps line shortening pure and avoids mixing TPS with projection math. M4 should
-not introduce dense constellation line sampling. Each M3 two-point line remains a
-two-point line after TPS.
+This keeps the final star break gap stable in corrected render-image pixel space.
+Line shortening remains pure and receives final render-image pixel endpoints. M4
+should not introduce dense constellation line sampling. Each emitted line remains a
+two-point line.
 
-If TPS evaluation returns a non-finite corrected point, skip that line and record:
+If TPS evaluation returns a non-finite corrected endpoint, skip that line and record:
 
 ```text
 tps: skipped_line line_index=12 reason=non_finite_corrected_point
 ```
 
 Do not emit a constellation line with fewer than two points.
+
+## Completion Levels
+
+M4 has two distinct completion levels:
+
+- **TPS path and diagnostics complete:** synthetic tests prove the TPS helper,
+  filtering, diagnostics, and line application behavior, and real smoke output is
+  schema-valid but may record `tps: skipped reason=no_render_coordinate_control_points`.
+- **Real sample TPS correction complete:** the manual smoke sample provides usable
+  render-coordinate control points, fits TPS, records before/after residual metrics,
+  and applies the correction to constellation endpoints before shortening.
+
+If the real smoke sample can only skip because render-coordinate control points are
+unavailable, the implementation must not claim that real TPS correction is complete.
 
 ## Diagnostics
 
