@@ -123,7 +123,7 @@ Verification notes:
 
 Verification:
 
-- [ ] Running the solver on a fixture produces `annotation.json`.
+- [x] Running the solver on a fixture produces `annotation.json`.
 - [ ] Existing solved star coordinates are comparable to the previous Python output.
 - [x] No final composite image is drawn by the Python solver.
 
@@ -134,7 +134,9 @@ Verification notes:
 - `cargo fmt --all -- --check` passes.
 - `cargo clippy --workspace --all-targets -- -D warnings` passes.
 - The M2 solve path is JSON-only and uses atomic output replacement.
-- Manual RAW smoke command attempted with explicit `--focal-length-mm`, but this environment is missing `rawpy`; fixture solve verification remains pending.
+- Manual RAW smoke command with `py312` and explicit `--focal-length-mm` writes `/tmp/constellation-lines-annotation.json`.
+- Smoke output loads as JSON with schema `0.1.0`, image size `6000 x 4000`, and 281 sampled constellation lines.
+- Installed `tetra3` warns that tuple distortion `[-0.5, 0]` is ignored; M3/M2 follow-up should review solver distortion handling.
 
 ### M3: Global Projection and Line Sampling Cleanup
 
