@@ -167,19 +167,33 @@ Verification notes:
 
 ### M4: TPS Residual Correction
 
-- [ ] Keep the global projection model as the base transform.
-- [ ] Fit TPS over residuals from matched control stars.
-- [ ] Add outlier rejection before TPS fitting.
-- [ ] Add smoothing or regularization controls.
-- [ ] Store residual metrics before and after TPS.
-- [ ] Store control-point inclusion/exclusion status in debug data.
-- [ ] Apply TPS to sampled constellation polylines.
+- [x] Keep the global projection model as the base transform.
+- [x] Fit TPS over synthetic render-coordinate residual control stars.
+- [x] Add deterministic outlier rejection before TPS fitting.
+- [x] Add smoothing and minimum-control options.
+- [x] Store residual metrics before and after TPS when TPS is fitted.
+- [x] Store control-point inclusion/exclusion status in debug data.
+- [x] Apply TPS to global-projected endpoints before M3 vector shortening.
 
 Verification:
 
-- [ ] `rms_after_tps_px` is reported when TPS is enabled.
-- [ ] Disabling an outlier changes the TPS fit predictably.
-- [ ] TPS can be disabled and the renderer still works with the global projection output.
+- [x] `rms_after_tps_px` is reportable when TPS is fitted.
+- [x] Rejecting an outlier changes the usable control set predictably.
+- [x] TPS can be disabled and the renderer still works with the global projection output.
+- [ ] Real sample TPS correction is fitted from render-coordinate control points.
+
+Verification notes:
+
+- M4 completion level: TPS path and diagnostics complete. Real sample TPS correction is not complete because current matched-star coordinates are solve-crop coordinates, not render-image control points.
+- `PYTHONPATH=python python -m pytest python` passes.
+- `cargo fmt --all -- --check` passes.
+- `cargo clippy --workspace --all-targets -- -D warnings` passes.
+- `cargo test --workspace` passes.
+- TPS helper tests cover non-finite filtering, residual outlier rejection, insufficient controls, SciPy-unavailable skip diagnostics, and synthetic RMS reduction.
+- Projection tests cover optional endpoint warp before M3 vector shortening and `tps: skipped_line ... reason=non_finite_corrected_point`.
+- CLI defaults keep TPS disabled. `--enable-tps`, `--tps-min-control-points`, and `--tps-max-control-residual-px` are accepted without importing SciPy at CLI import time.
+- Manual RAW smoke command with `py312`, explicit `--focal-length-mm`, and `--enable-tps` writes `/tmp/constellation-lines-annotation-m4-tps.json`.
+- Smoke output loads as JSON with schema `0.1.0`, image size `6000 x 4000`, 281 sampled constellation lines, `projection.residual_correction.enabled=false`, and `tps: skipped reason=no_render_coordinate_control_points`.
 
 ### M5: Rust Headless Renderer
 

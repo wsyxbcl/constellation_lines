@@ -27,6 +27,9 @@ class SolverOptions:
     pixel_size_mm: float | None = None
     raw_iso_corr: bool = False
     constellation_lines_path: str | None = None
+    enable_tps: bool = False
+    tps_min_control_points: int = 12
+    tps_max_control_residual_px: float = 150.0
 
 
 def write_json_atomic(path: str | Path, annotation: dict[str, Any]) -> None:
@@ -54,6 +57,16 @@ def resolve_pixel_size_mm(options: SolverOptions, raw_height_px: int) -> float:
     if options.sensor == "apsc":
         return 24 / raw_height_px / 1.55
     return 24 / raw_height_px
+
+
+def append_tps_pipeline_diagnostics(
+    options: SolverOptions,
+    solver_messages: list[str],
+) -> None:
+    if not options.enable_tps:
+        solver_messages.append("tps: disabled")
+        return
+    solver_messages.append("tps: skipped reason=no_render_coordinate_control_points")
 
 
 def solve_to_annotation(options: SolverOptions) -> dict[str, Any]:
@@ -113,6 +126,7 @@ def solve_to_annotation(options: SolverOptions) -> dict[str, Any]:
     solver_messages = [
         "matched star coordinates omitted: solve crop coordinates are not render-image pixels"
     ]
+    append_tps_pipeline_diagnostics(options, solver_messages)
     constellation_path = (
         Path(options.constellation_lines_path)
         if options.constellation_lines_path is not None

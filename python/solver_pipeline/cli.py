@@ -18,6 +18,9 @@ def build_parser() -> argparse.ArgumentParser:
     solve.add_argument("--pixel-size-mm", type=float)
     solve.add_argument("--raw-iso-corr", action="store_true")
     solve.add_argument("--constellation-lines")
+    solve.add_argument("--enable-tps", action="store_true")
+    solve.add_argument("--tps-min-control-points", type=int, default=12)
+    solve.add_argument("--tps-max-control-residual-px", type=float, default=150.0)
     return parser
 
 
@@ -33,6 +36,9 @@ def options_from_args(args: argparse.Namespace) -> SolverOptions:
         pixel_size_mm=args.pixel_size_mm,
         raw_iso_corr=args.raw_iso_corr,
         constellation_lines_path=args.constellation_lines,
+        enable_tps=args.enable_tps,
+        tps_min_control_points=args.tps_min_control_points,
+        tps_max_control_residual_px=args.tps_max_control_residual_px,
     )
 
 

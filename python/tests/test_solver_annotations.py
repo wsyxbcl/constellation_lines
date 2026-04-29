@@ -5,6 +5,7 @@ from solver_pipeline.annotations import (
     ImageInfo,
     PlateSolution,
     ProjectionInfo,
+    QualityInfo,
     SampledLine,
     SourceGeometry,
     SolverResult,
@@ -88,6 +89,58 @@ def test_projection_parameters_are_typed_ptgui_values():
         "k": 1.0,
         "pixel_size_mm": 0.006,
     }
+
+
+def test_build_annotation_document_can_emit_tps_quality_and_debug_metadata():
+    result = fake_result()
+    result = SolverResult(
+        image=result.image,
+        source_geometry=result.source_geometry,
+        plate_solution=result.plate_solution,
+        projection=ProjectionInfo(
+            focal_length_mm=result.projection.focal_length_mm,
+            k=result.projection.k,
+            pixel_size_mm=result.projection.pixel_size_mm,
+            center_x_px=result.projection.center_x_px,
+            center_y_px=result.projection.center_y_px,
+            residual_correction_enabled=True,
+            residual_correction_model="thin_plate_spline",
+        ),
+        constellation_lines=result.constellation_lines,
+        solver_messages=result.solver_messages,
+        quality=QualityInfo(
+            status="ok",
+            rms_before_tps_px=12.5,
+            rms_after_tps_px=2.0,
+            max_residual_px=25.0,
+        ),
+        tps_control_points=[
+            {
+                "id": "cp-1",
+                "used_for_tps": True,
+                "predicted_px": {"x": 1.0, "y": 2.0},
+                "observed_px": {"x": 2.0, "y": 3.0},
+            }
+        ],
+    )
+
+    annotation = build_annotation_document(result)
+
+    assert annotation["projection"]["residual_correction"] == {
+        "enabled": True,
+        "model": "thin_plate_spline",
+    }
+    assert annotation["quality"]["rms_before_tps_px"] == 12.5
+    assert annotation["quality"]["rms_after_tps_px"] == 2.0
+    assert annotation["quality"]["max_residual_px"] == 25.0
+    assert annotation["diagnostics"]["tps_control_points"] == [
+        {
+            "id": "cp-1",
+            "used_for_tps": True,
+            "predicted_px": {"x": 1.0, "y": 2.0},
+            "observed_px": {"x": 2.0, "y": 3.0},
+        }
+    ]
 
 
 def test_ambiguous_match_coordinates_leave_star_arrays_empty_with_message():

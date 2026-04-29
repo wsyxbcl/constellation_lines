@@ -35,6 +35,17 @@ class ProjectionInfo:
     pixel_size_mm: float
     center_x_px: float
     center_y_px: float
+    residual_correction_enabled: bool = False
+    residual_correction_model: str = "none"
+
+
+@dataclass(frozen=True)
+class QualityInfo:
+    status: str = "unknown"
+    rms_before_tps_px: float | None = None
+    rms_after_tps_px: float | None = None
+    max_residual_px: float | None = None
+    warnings: list[str] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -55,6 +66,8 @@ class SolverResult:
     projection: ProjectionInfo
     constellation_lines: list[SampledLine]
     solver_messages: list[str] = field(default_factory=list)
+    quality: QualityInfo = field(default_factory=QualityInfo)
+    tps_control_points: list[dict[str, Any]] = field(default_factory=list)
 
 
 def build_annotation_document(result: SolverResult) -> dict[str, Any]:
@@ -103,16 +116,16 @@ def build_annotation_document(result: SolverResult) -> dict[str, Any]:
                 "y": result.projection.center_y_px,
             },
             "residual_correction": {
-                "enabled": False,
-                "model": "none",
+                "enabled": result.projection.residual_correction_enabled,
+                "model": result.projection.residual_correction_model,
             },
         },
         "quality": {
-            "status": "unknown",
-            "rms_before_tps_px": None,
-            "rms_after_tps_px": None,
-            "max_residual_px": None,
-            "warnings": [],
+            "status": result.quality.status,
+            "rms_before_tps_px": result.quality.rms_before_tps_px,
+            "rms_after_tps_px": result.quality.rms_after_tps_px,
+            "max_residual_px": result.quality.max_residual_px,
+            "warnings": list(result.quality.warnings),
         },
         "stars": {
             "detected": [],
@@ -125,7 +138,7 @@ def build_annotation_document(result: SolverResult) -> dict[str, Any]:
         "diagnostics": {
             "residual_vectors": [],
             "solver_messages": list(result.solver_messages),
-            "tps_control_points": [],
+            "tps_control_points": list(result.tps_control_points),
         },
     }
 

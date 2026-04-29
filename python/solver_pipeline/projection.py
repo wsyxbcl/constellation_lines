@@ -1,6 +1,6 @@
 from dataclasses import dataclass
 import math
-from typing import Any
+from typing import Any, Callable
 
 import numpy as np
 
@@ -33,9 +33,10 @@ class ShortenResult:
 
 
 class LineSamplingSkip(Exception):
-    def __init__(self, reason: str) -> None:
+    def __init__(self, reason: str, source: str = "line_sampling") -> None:
         super().__init__(reason)
         self.reason = reason
+        self.source = source
 
 
 def shorten_line_segment_px(
@@ -72,6 +73,7 @@ def sample_constellation_lines(
     cons_lines: np.ndarray,
     context: ProjectionContext,
     solver_messages: list[str],
+    endpoint_warp: Callable[[dict[str, float]], dict[str, float]] | None = None,
 ) -> list[SampledLine]:
     sampled: list[SampledLine] = []
     solver_messages.append(
@@ -82,11 +84,16 @@ def sample_constellation_lines(
     )
     for index, line in enumerate(cons_lines):
         try:
-            sampled_line = _sample_legacy_line(index, line, context)
+            sampled_line = _sample_legacy_line(index, line, context, endpoint_warp)
         except LineSamplingSkip as skip:
-            solver_messages.append(
-                f"line_sampling: skipped line_index={index} reason={skip.reason}"
-            )
+            if skip.source == "tps":
+                solver_messages.append(
+                    f"tps: skipped_line line_index={index} reason={skip.reason}"
+                )
+            else:
+                solver_messages.append(
+                    f"line_sampling: skipped line_index={index} reason={skip.reason}"
+                )
             continue
         except Exception as error:  # noqa: BLE001 - line-level isolation is intentional.
             solver_messages.append(
@@ -108,6 +115,7 @@ def _sample_legacy_line(
     index: int,
     line: Any,
     context: ProjectionContext,
+    endpoint_warp: Callable[[dict[str, float]], dict[str, float]] | None,
 ) -> SampledLine:
     star_1 = line[0]
     star_2 = line[1]
@@ -133,8 +141,16 @@ def _sample_legacy_line(
 
     point_1 = _legacy_rot_shift(x1, y1, context)
     point_2 = _legacy_rot_shift(x2, y2, context)
+    if endpoint_warp is not None:
+        point_1 = endpoint_warp(point_1)
+        point_2 = endpoint_warp(point_2)
     shortened = shorten_line_segment_px(point_1, point_2, LEGACY_STAR_BREAK_GAP_PX)
     if shortened.skip_reason is not None:
+        if (
+            endpoint_warp is not None
+            and shortened.skip_reason == "non_finite_projected_point"
+        ):
+            raise LineSamplingSkip("non_finite_corrected_point", source="tps")
         raise LineSamplingSkip(shortened.skip_reason)
     return SampledLine(
         id=f"legacy-line-{index}",
