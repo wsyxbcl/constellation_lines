@@ -36,6 +36,11 @@ consumer is Rust, and serde roundtrip tests can protect field names and required
 structure early. A JSON Schema file can be generated or hand-written later if external
 tooling needs it.
 
+Serde should parse the document structure, while a lightweight
+`AnnotationDocument::validate_basic()` method checks only structural constraints that
+serde cannot express. M1 should not perform business validation such as RA/Dec ranges,
+path existence, magnitude ranges, or RFC 3339 timestamp parsing.
+
 ## Scope
 
 M1 includes:
@@ -84,7 +89,16 @@ Optional top-level fields:
 ```
 
 `mask` and `style` are metadata hooks only. The solver must not require them to
-produce valid annotations.
+produce valid annotations. An annotation without `mask` and `style` is valid when all
+required fields and basic validation constraints pass.
+
+Rust and Python should both define a schema version constant:
+
+- Rust: `pub const SCHEMA_VERSION: &str = "0.1.0";`
+- Python: `SCHEMA_VERSION = "0.1.0"`
+
+Tests should reference these constants rather than duplicating the literal where the
+language makes that practical.
 
 ## Coordinate And Unit Rules
 
@@ -114,11 +128,13 @@ Records provenance without affecting rendering.
 Required fields:
 
 - `created_by`: string, such as `solver_pipeline`.
-- `created_at`: nullable string in RFC 3339 form. The fixture may use `null`.
+- `created_at`: nullable string. The fixture may use `null`.
 
 Optional fields:
 
 - `notes`: string.
+
+M1 intentionally does not introduce `chrono` or validate timestamp format.
 
 ### `image`
 
@@ -151,6 +167,8 @@ Optional fields:
 - `raw_width_px`: integer.
 - `raw_height_px`: integer.
 
+All path fields are metadata in M1. Validation must not check whether paths exist.
+
 ### `plate_solution`
 
 Stores the base sky solution from the Python solver.
@@ -174,8 +192,8 @@ Describes how sky coordinates were projected into render-image coordinates.
 Required fields:
 
 - `model`: string. For the first fixture, use `ptgui_fisheye`.
-- `parameters`: object with numeric values. For the current prototype, include
-  `focal_length_mm`, `k`, and `pixel_size_mm`.
+- `parameters`: typed object for `ptgui_fisheye` with `focal_length_mm`, `k`, and
+  `pixel_size_mm` numeric fields.
 - `center_px`: object with `x` and `y` floats.
 
 Optional fields:
@@ -190,6 +208,17 @@ For v0.1, TPS may be represented as disabled:
   "model": "none"
 }
 ```
+
+`projection.parameters` must not be implemented as an untyped
+`HashMap<String, f64>` in M1. Define an explicit `PtguiFisheyeParameters` Rust type
+with:
+
+- `focal_length_mm`: float.
+- `k`: float.
+- `pixel_size_mm`: float.
+
+When another projection model is needed, evolve `projection` into a tagged enum
+rather than weakening v0.1 into a generic numeric map.
 
 ### `quality`
 
@@ -259,6 +288,9 @@ Line fields:
 The solver is responsible for sampling lines into render-image pixel coordinates.
 The renderer is responsible for clipping or masking them.
 
+`AnnotationDocument::validate_basic()` must reject any constellation line with fewer
+than two `points_px` entries.
+
 ### `diagnostics`
 
 Keeps debug data inspectable without making it central to rendering.
@@ -266,6 +298,10 @@ Keeps debug data inspectable without making it central to rendering.
 Required fields:
 
 - `residual_vectors`: array.
+
+`residual_vectors` must allow an empty array. Diagnostics are required so the
+debugging contract is always present, but individual diagnostics may be absent when
+the solver has not produced them yet.
 
 Residual vector fields:
 
@@ -291,6 +327,7 @@ Fields:
 - `invert`: boolean.
 
 The mask image is not embedded in `annotation.json`.
+The path is metadata and is not checked for existence in M1.
 
 ### `style`
 
@@ -299,20 +336,24 @@ Optional renderer style defaults.
 Fields:
 
 - `path`: string for a separate style file.
-- `inline`: object for small fixture-level defaults.
+- `inline`: arbitrary JSON object represented as `serde_json::Value` in Rust.
 
 Style must remain optional because solving should not depend on rendering choices.
+M1 should not define a complete renderer style schema. The style path is metadata
+and is not checked for existence in M1.
 
 ## Rust Types
 
 `crates/annotation_schema` should expose:
 
+- `SCHEMA_VERSION`
 - `AnnotationDocument`
 - `Metadata`
 - `ImageInfo`
 - `SourceGeometry`
 - `PlateSolution`
 - `Projection`
+- `PtguiFisheyeParameters`
 - `Quality`
 - `Stars`
 - `DetectedStar`
@@ -334,15 +375,38 @@ Enums should be used when the allowed value set is small and meaningful:
 - `MaskSemantics`
 
 The serde representation should use `snake_case` field names matching the JSON.
+Do not use `deny_unknown_fields` globally. Unknown enum variants should fail, but
+extra fields on ordinary objects should be tolerated during M1 so the schema can
+evolve without breaking older tooling unnecessarily.
+
+`AnnotationDocument::validate_basic()` should return `Result<(), AnnotationError>` or
+an equivalent lightweight error type. It should check only:
+
+- `schema_version == SCHEMA_VERSION`;
+- `image.width_px > 0`;
+- `image.height_px > 0`;
+- every constellation line has at least two points.
+
+It should not check:
+
+- RA/Dec ranges;
+- path existence;
+- star magnitude ranges;
+- timestamp format;
+- whether catalog IDs referenced by lines or matches exist.
 
 ## Python Helper
 
 `python/solver_pipeline` should add a small annotation helper in M1, not a real
 solver. It should be able to build the minimal fixture shape using ordinary Python
-dicts and write JSON accepted by Rust.
+dicts. It should define `SCHEMA_VERSION = "0.1.0"` and reuse that constant in tests.
 
 This helper exists to test the cross-language boundary early. It should not call
 `rawpy`, `tetra3`, `PIL`, or the existing `FishEyeImage` implementation.
+
+Python tests should not shell out to `cargo`. Rust tests are responsible for parsing
+the committed fixture. Python tests are responsible for checking that the helper
+produces the expected top-level keys and schema version.
 
 ## Fixture
 
@@ -358,15 +422,16 @@ The first fixture should be intentionally small:
 - mask and style metadata present but optional in the Rust type.
 
 The fixture should demonstrate coordinates and units, not scientific correctness.
+Rust tests should also cover a second annotation value without `mask` or `style` and
+assert that it remains valid.
 
 ## Error Handling
 
 Rust parsing should fail when required fields are missing or enum values are invalid.
-M1 does not need custom validation for every numeric range. Range validation can be
-added later once real solver output exists.
-
-Python helper tests should verify that the emitted JSON can be parsed by Rust through
-the committed fixture path or through a generated temp file.
+M1 does not need custom validation for every numeric range. `validate_basic()` should
+enforce only schema version, positive image dimensions, and constellation line point
+counts. Range validation and path existence checks can be added later once real solver
+output exists.
 
 ## Testing And Verification
 
@@ -388,13 +453,22 @@ Rust tests should include:
 - parse the serialized JSON again;
 - assert key fields such as `schema_version`, image dimensions, coordinate frame,
   mask semantics, and at least one line point.
+- call `validate_basic()` on the fixture;
+- parse and validate an annotation that omits `mask` and `style`;
+- assert that invalid enum variants fail during serde parsing;
+- assert that ordinary extra fields are tolerated;
+- assert that a line with fewer than two points fails `validate_basic()`.
 
 Python tests should include:
 
 - build a minimal annotation dictionary;
 - write it as JSON;
 - assert required top-level keys and schema version;
-- optionally compare the generated shape against the fixture at a structural level.
+- assert `SCHEMA_VERSION` is used by the generated dictionary.
+
+Python tests should not call Cargo or depend on Rust test execution. Cross-language
+consistency is protected by the shared committed fixture and matching schema version
+constants.
 
 ## Roadmap Update
 
