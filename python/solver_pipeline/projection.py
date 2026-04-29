@@ -6,6 +6,13 @@ import numpy as np
 
 from .annotations import SampledLine
 
+MIN_LINE_LENGTH_EPS_PX = 1e-9
+LEGACY_STAR_BREAK_GAP_PX = 20.0
+# Applied to projected render-space x coordinate to preserve legacy output.
+LEGACY_PROJECTED_X_OFFSET_PX = -16.0
+# Applied to projected render-space y coordinate to preserve legacy output.
+LEGACY_PROJECTED_Y_OFFSET_PX = -16.0
+
 
 @dataclass(frozen=True)
 class ProjectionContext:
@@ -19,21 +26,78 @@ class ProjectionContext:
     raw_height_px: int
 
 
+@dataclass(frozen=True)
+class ShortenResult:
+    points_px: list[dict[str, float]]
+    skip_reason: str | None = None
+
+
+class LineSamplingSkip(Exception):
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
+
+def shorten_line_segment_px(
+    p1: dict[str, float],
+    p2: dict[str, float],
+    break_gap_px: float,
+) -> ShortenResult:
+    x1 = float(p1["x"])
+    y1 = float(p1["y"])
+    x2 = float(p2["x"])
+    y2 = float(p2["y"])
+    if not all(math.isfinite(value) for value in (x1, y1, x2, y2)):
+        return ShortenResult(points_px=[], skip_reason="non_finite_projected_point")
+
+    dx = x2 - x1
+    dy = y2 - y1
+    length = math.hypot(dx, dy)
+    if length <= MIN_LINE_LENGTH_EPS_PX:
+        return ShortenResult(points_px=[], skip_reason="coincident_endpoints")
+    if length <= 2 * break_gap_px:
+        return ShortenResult(points_px=[], skip_reason="too_short_after_break_gap")
+
+    unit_x = dx / length
+    unit_y = dy / length
+    return ShortenResult(
+        points_px=[
+            {"x": x1 + break_gap_px * unit_x, "y": y1 + break_gap_px * unit_y},
+            {"x": x2 - break_gap_px * unit_x, "y": y2 - break_gap_px * unit_y},
+        ],
+    )
+
+
 def sample_constellation_lines(
     cons_lines: np.ndarray,
     context: ProjectionContext,
     solver_messages: list[str],
 ) -> list[SampledLine]:
     sampled: list[SampledLine] = []
+    solver_messages.append(
+        f"line_sampling: legacy_projected_x_offset_px={LEGACY_PROJECTED_X_OFFSET_PX}"
+    )
+    solver_messages.append(
+        f"line_sampling: legacy_projected_y_offset_px={LEGACY_PROJECTED_Y_OFFSET_PX}"
+    )
     for index, line in enumerate(cons_lines):
         try:
             sampled_line = _sample_legacy_line(index, line, context)
+        except LineSamplingSkip as skip:
+            solver_messages.append(
+                f"line_sampling: skipped line_index={index} reason={skip.reason}"
+            )
+            continue
         except Exception as error:  # noqa: BLE001 - line-level isolation is intentional.
-            solver_messages.append(f"skipped constellation line {index}: {error}")
+            solver_messages.append(
+                "line_sampling: skipped "
+                f"line_index={index} reason=projection_exception:{type(error).__name__}"
+            )
             continue
         if len(sampled_line.points_px) < 2:
             solver_messages.append(
-                f"skipped constellation line {index}: fewer than two usable points"
+                f"line_sampling: skipped line_index={index} "
+                "reason=fewer_than_two_usable_points"
             )
             continue
         sampled.append(sampled_line)
@@ -65,39 +129,19 @@ def _sample_legacy_line(
         angular_separation_1 < 0.4 * math.pi
         or angular_separation_2 < 0.4 * math.pi
     ):
-        return SampledLine(
-            id=f"legacy-line-{index}",
-            constellation=None,
-            from_catalog_id=None,
-            to_catalog_id=None,
-            points_px=[],
-            visible=False,
-        )
-
-    if x2 < x1:
-        x1, x2 = x2, x1
-        y1, y2 = y2, y1
-
-    if x2 == x1:
-        raise ZeroDivisionError("legacy slope calculation is vertical")
-
-    # Adapted from legacy utils.py FishEyeImage.constellation().
-    # M2 intentionally preserves the old slope-based shortening behavior.
-    slope = (y2 - y1) / (x2 - x1)
-    break_for_star = 20
-    x1 += break_for_star * math.cos(math.atan(slope))
-    y1 += break_for_star * math.sin(math.atan(slope))
-    x2 -= break_for_star * math.cos(math.atan(slope))
-    y2 -= break_for_star * math.sin(math.atan(slope))
+        raise LineSamplingSkip("outside_visibility_threshold")
 
     point_1 = _legacy_rot_shift(x1, y1, context)
     point_2 = _legacy_rot_shift(x2, y2, context)
+    shortened = shorten_line_segment_px(point_1, point_2, LEGACY_STAR_BREAK_GAP_PX)
+    if shortened.skip_reason is not None:
+        raise LineSamplingSkip(shortened.skip_reason)
     return SampledLine(
         id=f"legacy-line-{index}",
         constellation=None,
         from_catalog_id=None,
         to_catalog_id=None,
-        points_px=[point_1, point_2],
+        points_px=shortened.points_px,
         visible=True,
     )
 
@@ -115,16 +159,16 @@ def _legacy_lens_radius(theta: float, context: ProjectionContext) -> float:
 
 
 def _legacy_x_y(
-    ra1: float,
-    dec1: float,
-    ra2: float,
-    dec2: float,
+    ra1_rad: float,
+    dec1_rad: float,
+    ra2_rad: float,
+    dec2_rad: float,
     context: ProjectionContext,
 ) -> tuple[float, float, float]:
     # Adapted from legacy utils.py x_y().
-    # M2 keeps the spherical math convention but avoids importing astropy in tests.
-    angular_separation = _angular_separation(ra1, dec1, ra2, dec2)
-    angle = _position_angle(ra1, dec1, ra2, dec2)
+    # Inputs and returned angular separation are radians.
+    angular_separation = _angular_separation(ra1_rad, dec1_rad, ra2_rad, dec2_rad)
+    angle = _position_angle(ra1_rad, dec1_rad, ra2_rad, dec2_rad)
     radius = _legacy_lens_radius(angular_separation, context) / context.pixel_size_mm
     return radius * math.cos(angle), radius * math.sin(angle), angular_separation
 
@@ -144,8 +188,14 @@ def _legacy_rot_shift(
     rolled_y = sin_roll * rotated_once_x + cos_roll * rotated_once_y
     flipped_y = -rolled_y
     return {
-        "x": rolled_x + (context.raw_width_px / 2) - 0.5 - 16,
-        "y": flipped_y + (context.raw_height_px / 2) - 0.5 - 16,
+        "x": rolled_x
+        + (context.raw_width_px / 2)
+        - 0.5
+        + LEGACY_PROJECTED_X_OFFSET_PX,
+        "y": flipped_y
+        + (context.raw_height_px / 2)
+        - 0.5
+        + LEGACY_PROJECTED_Y_OFFSET_PX,
     }
 
 

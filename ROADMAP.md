@@ -140,18 +140,30 @@ Verification notes:
 
 ### M3: Global Projection and Line Sampling Cleanup
 
-- [ ] Normalize internal angle units and document them.
-- [ ] Make global projection parameters explicit in the schema.
-- [ ] Sample constellation lines on the sky or in a documented projection-safe manner.
-- [ ] Avoid slope-based line splitting that fails for vertical segments.
-- [ ] Store final constellation polylines as render-image pixel coordinates.
-- [ ] Keep enough metadata to regenerate or debug the polylines later.
+- [x] Normalize internal angle units and document them.
+- [x] Make global projection parameters explicit in the schema.
+- [x] Sample constellation lines with deterministic render-pixel vector shortening.
+- [x] Avoid slope-based line splitting that fails for vertical segments.
+- [x] Store final constellation polylines as render-image pixel coordinates.
+- [x] Keep enough metadata to regenerate or debug the polylines later.
 
 Verification:
 
-- [ ] Vertical and near-vertical constellation segments render without division-by-zero issues.
-- [ ] Polyline points stay within expected image bounds or are clipped by the renderer.
-- [ ] The same input solution generates deterministic line samples.
+- [x] Vertical and near-vertical constellation segments render without division-by-zero issues.
+- [x] Polyline points stay within expected image bounds or are clipped by the renderer.
+- [x] The same input solution generates deterministic line samples.
+
+Verification notes:
+
+- `PYTHONPATH=python python -m pytest python` passes.
+- `cargo fmt --all -- --check` passes.
+- `cargo clippy --workspace --all-targets -- -D warnings` passes.
+- `cargo test --workspace` passes.
+- M3 keeps annotation schema v0.1 unchanged and records sampling metadata in `diagnostics.solver_messages`.
+- `shorten_line_segment_px()` is a pure render-pixel geometry helper with tests for vertical, near-vertical, non-finite, coincident, too-short boundary, and deterministic output.
+- Manual RAW smoke command with `py312` and explicit `--focal-length-mm` writes `/tmp/constellation-lines-annotation-m3.json`.
+- Smoke output loads as JSON with schema `0.1.0`, image size `6000 x 4000`, and 281 sampled constellation lines.
+- Smoke skipped reason stats: `outside_visibility_threshold=395`.
 
 ### M4: TPS Residual Correction
 
