@@ -25,7 +25,7 @@ sampled constellation polylines.
 
 Use a conservative adapter-first refactor:
 
-- Extract solving and line-sampling logic from `FishEyeImage` into focused modules
+- Add thin wrappers or small copied/adapted slices of existing `FishEyeImage` logic
   under `python/solver_pipeline`.
 - Keep the old root prototype files in place during M2, but stop treating root
   `__main__.py` as the future CLI.
@@ -43,6 +43,7 @@ Two alternatives were considered:
 
 The adapter-first refactor is the right M2 compromise: it produces the new artifact
 without hiding old assumptions or attempting M3-level geometry cleanup.
+Do not force a large-scale move of `utils.py` or `FishEyeImage` in M2.
 
 ## Scope
 
@@ -100,6 +101,11 @@ Existing `python/solver_pipeline/annotation.py` remains the small M1 fixture hel
 M2 may reuse its `SCHEMA_VERSION` and JSON writer, but real solver annotation assembly
 should live in `annotations.py` to keep fixture helpers separate from pipeline output.
 
+Functions copied or adapted into `projection.py` from legacy `utils.py` must include
+short source comments. The comments should explicitly state that M2 preserves the
+legacy angle conventions, sign conventions, coordinate assumptions, and `-16` pixel
+shift so M3 can review them deliberately.
+
 ## CLI Contract
 
 Primary command:
@@ -111,8 +117,11 @@ PYTHONPATH=python python -m solver_pipeline solve RAW_PATH RENDER_IMAGE_PATH --o
 Options:
 
 - `--focal-length-mm FLOAT`: optional known focal length. If omitted, the pipeline
-  may compute it from matched stars using current prototype behavior.
-- `--k FLOAT`: PTGui fisheye `k` value, default `1.0`.
+  may compute it from matched stars using current prototype behavior. Supplying this
+  option is the recommended smoke-test path.
+- `--k FLOAT`: PTGui fisheye `k` value, default `1.0`. This is the M2 CLI default
+  chosen to match the current prototype invocation pattern; it is not a universal
+  calibration value for every lens.
 - `--solve-size INT`: centered square solve crop size, default `1000`.
 - `--sensor {full_frame,apsc}`: pixel-size heuristic, default `full_frame`.
 - `--pixel-size-mm FLOAT`: override pixel size.
@@ -121,6 +130,16 @@ Options:
 
 The command writes JSON only. It must not create a composite image or mutate source
 files.
+
+Pixel size precedence:
+
+1. `--pixel-size-mm` when supplied.
+2. `--sensor` heuristic: `full_frame` uses `24 / raw_height_px`; `apsc` uses
+   `24 / raw_height_px / 1.55`.
+3. Legacy fallback behavior only if neither explicit option nor known sensor heuristic
+   can be applied.
+
+M2 does not use EXIF lens databases or camera databases for pixel size.
 
 ## Data Flow
 
@@ -135,7 +154,8 @@ files.
    - `center_dec_deg` from tetra3 `Dec`;
    - `roll_deg` from tetra3 `Roll`.
 6. If no focal length is supplied, pipeline calculates focal length from the first
-   two matched stars using current prototype behavior.
+   two matched stars using current prototype behavior. If this is impossible, the
+   CLI must fail with a clear error instead of writing a guessed value.
 7. Pipeline samples constellation lines using the current projection and break-gap
    logic, but returns point arrays instead of drawing them.
 8. Pipeline assembles `annotation.json` with M1 fields and writes pretty JSON.
@@ -153,6 +173,7 @@ M2 should preserve these prototype decisions:
   `angular_separation < 0.4 * pi` for either endpoint.
 - The current `-16` pixel shift is preserved and explicitly documented in code as
   legacy behavior to revisit in M3.
+- Default `k=1.0` is a CLI/prototype default, not a calibrated lens recommendation.
 
 ## Known Geometry Limitations
 
@@ -167,6 +188,10 @@ prototype:
 
 M3 is responsible for normalizing angle units, replacing slope-based splitting,
 documenting projection-safe line sampling, and improving deterministic geometry.
+
+M2 must still isolate these failures per line. A vertical or near-vertical line
+sampling error should skip that line and append a warning to
+`diagnostics.solver_messages`; it should not crash the entire CLI.
 
 ## Annotation Mapping
 
@@ -193,22 +218,27 @@ Optional fields:
 Path fields remain metadata only. The solver should not require them to exist beyond
 the paths it actually opens as inputs.
 
+Any sampled constellation line with fewer than two usable points must be skipped and
+reported in `diagnostics.solver_messages`. The pipeline must not emit a line that
+would fail `AnnotationDocument::validate_basic()`.
+
 ## Star And Diagnostic Data
 
 Tetra3 match data is implementation-dependent, so M2 should handle missing match
 keys gracefully.
 
-When `matched_centroids` and `matched_catID` are available:
+When `matched_centroids` and `matched_catID` are available and their coordinates can
+be mapped unambiguously to render-image pixels:
 
 - create detected star entries with IDs such as `detected-0`;
 - create catalog star entries with IDs such as `tetra3-<cat_id>`;
 - create match entries with `used_for_fit: true`;
-- include centroid pixel coordinates in solver/RAW crop space only if they can be
-  mapped meaningfully to render-image coordinates.
 
-If coordinate mapping for matches is ambiguous in M2, prefer empty arrays plus
+If coordinate mapping for matches is ambiguous in M2, keep `stars.detected`,
+`stars.catalog`, and `stars.matches` as empty arrays plus
 `diagnostics.solver_messages` explaining what was omitted. Do not invent precise
-render-image coordinates.
+render-image coordinates, and do not put centered solve-crop coordinates into
+render-image pixel fields.
 
 ## Error Handling
 
@@ -224,6 +254,13 @@ CLI failures should return non-zero and print a concise error:
 
 The pipeline must not leave partial output silently. If writing fails, the exception
 should surface through the CLI as a failure.
+JSON output should be written to a temporary file in the destination directory and
+then atomically replaced into the requested output path. This avoids leaving a
+half-written `annotation.json` if serialization or writing fails.
+
+Heavy astronomy/image dependencies such as `rawpy`, `tetra3`, and `PIL` should be
+imported lazily inside the real solve path where practical. Default unit tests must
+not require these packages or real RAW files.
 
 ## Testing Strategy
 
@@ -234,6 +271,10 @@ Use test seams around expensive astronomy dependencies:
 - Unit-test CLI argument parsing without invoking `rawpy` or `tetra3`.
 - Keep a smoke/integration test optional or marked so it only runs when dependencies
   and sample files are present.
+
+Default pytest must not depend on real RAW files, `tetra3`, or `rawpy`. Real-image
+solving remains a manual smoke command or an explicitly marked optional integration
+test.
 
 Recommended test commands:
 
