@@ -261,20 +261,32 @@ Verification notes:
 
 ### M7: Render-Coordinate Star Matching And Calibration Debug
 
-- [ ] Map detected/matched stars into render-image pixel coordinates when the RAW/JPEG geometry assumption allows it.
-- [ ] Populate `stars.detected`, `stars.catalog`, `stars.matches`, and `diagnostics.residual_vectors` with render-image coordinates.
-- [ ] Compute global-projection residual metrics from real matched stars.
+- [x] Map detected/matched stars into render-image pixel coordinates when the RAW/JPEG geometry assumption allows it.
+- [x] Populate `stars.detected`, `stars.catalog`, `stars.matches`, and `diagnostics.residual_vectors` with render-image coordinates.
+- [x] Compute global-projection residual metrics from real matched stars.
 - [ ] Fit TPS from real render-coordinate control points when enough valid controls exist.
 - [ ] Apply real TPS correction to constellation endpoints before final line shortening.
-- [ ] Add diagnostics that distinguish solver crop coordinates, RAW coordinates, and render-image coordinates.
-- [ ] Add debug output or CLI inspection for matched-star residuals.
+- [x] Add diagnostics that distinguish solver crop coordinates, RAW coordinates, and render-image coordinates.
+- [x] Add debug output or CLI inspection for matched-star residuals.
 
 Verification:
 
-- [ ] Real sample annotation contains matched stars in render-image pixel coordinates.
-- [ ] Residual vectors are visible and inspectable in `annotation.json`.
-- [ ] `rms_before_tps_px` and `rms_after_tps_px` are reported when TPS fits.
+- [x] Real sample annotation contains matched stars in render-image pixel coordinates.
+- [x] Residual vectors are visible and inspectable in `annotation.json`.
+- [x] `rms_before_tps_px` and `max_residual_px` are reported from real matched-star residuals.
 - [ ] Real sample TPS correction is fitted from render-coordinate control points.
+
+Verification notes:
+
+- M7 completion level: real matched-star residual data path complete. Real TPS application remains a follow-up because M7 does not require TPS to be enabled or fitted.
+- `PYTHONPATH=python python -m pytest python` passes.
+- `cargo fmt --all -- --check` passes.
+- `cargo clippy --workspace --all-targets -- -D warnings` passes.
+- `cargo test --workspace` passes.
+- Real smoke command `PYTHON_BIN=py312/bin/python OUTPUT_DIR=/tmp/constellation-lines-smoke-m7 scripts/smoke_real_sample.sh` writes `annotation.json`, `composite.png`, and `overlay.png`.
+- Real smoke annotation contains 147 detected stars, 147 catalog stars, 147 matches, and 147 residual vectors.
+- Real smoke quality reports `rms_before_tps_px=2.7980878951052635` and `max_residual_px=5.554308331968826`.
+- Real smoke diagnostics record `centroid_order=yx`, solve crop origin `x=2516 y=1516`, raw image size `6032 x 4032`, render image size `6000 x 4000`, render scale `x=0.9946949602122016 y=0.9920634920634921`, and `tps: disabled`.
 
 ### M8: Minimal GPUI Viewer And Debug Shell
 

@@ -67,6 +67,10 @@ class SolverResult:
     constellation_lines: list[SampledLine]
     solver_messages: list[str] = field(default_factory=list)
     quality: QualityInfo = field(default_factory=QualityInfo)
+    stars: dict[str, list[dict[str, Any]]] = field(
+        default_factory=lambda: {"detected": [], "catalog": [], "matches": []}
+    )
+    residual_vectors: list[dict[str, Any]] = field(default_factory=list)
     tps_control_points: list[dict[str, Any]] = field(default_factory=list)
 
 
@@ -128,15 +132,15 @@ def build_annotation_document(result: SolverResult) -> dict[str, Any]:
             "warnings": list(result.quality.warnings),
         },
         "stars": {
-            "detected": [],
-            "catalog": [],
-            "matches": [],
+            "detected": list(result.stars.get("detected", [])),
+            "catalog": list(result.stars.get("catalog", [])),
+            "matches": list(result.stars.get("matches", [])),
         },
         "constellations": {
             "lines": [_line_to_dict(line) for line in result.constellation_lines],
         },
         "diagnostics": {
-            "residual_vectors": [],
+            "residual_vectors": list(result.residual_vectors),
             "solver_messages": list(result.solver_messages),
             "tps_control_points": list(result.tps_control_points),
         },

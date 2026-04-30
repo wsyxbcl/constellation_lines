@@ -150,6 +150,63 @@ def test_ambiguous_match_coordinates_leave_star_arrays_empty_with_message():
     assert "solve crop coordinates" in annotation["diagnostics"]["solver_messages"][0]
 
 
+def test_build_annotation_document_emits_star_matching_data():
+    result = fake_result()
+    result = SolverResult(
+        image=result.image,
+        source_geometry=result.source_geometry,
+        plate_solution=result.plate_solution,
+        projection=result.projection,
+        constellation_lines=result.constellation_lines,
+        solver_messages=["star_matching: centroid_order=xy"],
+        quality=QualityInfo(rms_before_tps_px=3.0, max_residual_px=5.0),
+        stars={
+            "detected": [
+                {
+                    "id": "detected-1",
+                    "position_px": {"x": 10.0, "y": 20.0},
+                    "brightness": None,
+                }
+            ],
+            "catalog": [
+                {
+                    "id": "hip-1",
+                    "catalog": "hipparcos",
+                    "ra_deg": 1.0,
+                    "dec_deg": 2.0,
+                    "magnitude": None,
+                    "projected_position_px": {"x": 11.0, "y": 21.0},
+                }
+            ],
+            "matches": [
+                {
+                    "detected_id": "detected-1",
+                    "catalog_id": "hip-1",
+                    "used_for_fit": True,
+                    "residual_px": {"dx": -1.0, "dy": -1.0},
+                }
+            ],
+        },
+        residual_vectors=[
+            {
+                "catalog_id": "hip-1",
+                "from_px": {"x": 11.0, "y": 21.0},
+                "to_px": {"x": 10.0, "y": 20.0},
+                "used_for_fit": True,
+            }
+        ],
+    )
+
+    annotation = build_annotation_document(result)
+
+    assert len(annotation["stars"]["detected"]) == 1
+    assert len(annotation["stars"]["catalog"]) == 1
+    assert len(annotation["stars"]["matches"]) == 1
+    assert len(annotation["diagnostics"]["residual_vectors"]) == 1
+    assert annotation["quality"]["rms_before_tps_px"] == 3.0
+    assert annotation["quality"]["max_residual_px"] == 5.0
+
+
 def test_write_json_atomic_replaces_destination_with_parseable_json(tmp_path):
     output_path = tmp_path / "annotation.json"
     output_path.write_text("old-content", encoding="utf-8")
