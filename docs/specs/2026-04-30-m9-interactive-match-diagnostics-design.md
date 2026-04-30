@@ -1,15 +1,16 @@
-# M9 Interactive Match Diagnostics Design
+# M9 Advanced Match Inspector Design
 
 ## Summary
 
-M9 turns the GPUI viewer into a usable diagnostics editor for matched stars. The
-first useful slice is to inspect matched star pairs, toggle whether a match is
-used for fitting, recompute residual quality metrics from the active matches, and
-persist the edited `annotation.json`.
+M9 adds an advanced matched-star inspector to the GPUI viewer. It is primarily a
+debug view for inspecting matched star pairs and residual data; it is not the main
+photographer workflow and should not grow into a full manual match editor without
+a TPS recompute path.
 
-M9 does not run the Python solver or fit a new TPS model inside Rust. The app
-will mark existing TPS-derived metrics as stale when match usage changes. A later
-milestone can wire the GPUI app to a Python recompute command.
+M9 does not run the Python solver or fit a new TPS model inside Rust. If the
+advanced toggle is used, the app marks existing TPS-derived metrics as stale.
+This must be visible in the UI so users do not confuse match metadata edits with
+image recalibration.
 
 ## Goals
 
@@ -27,7 +28,8 @@ milestone can wire the GPUI app to a Python recompute command.
   Rust M9 does not refit TPS.
 - Add a stable diagnostic message when local match usage changes:
   `match_editor: updated used_for_fit active=N total=M tps_stale=true`.
-- Save edited `annotation.json` atomically.
+- Save edited `annotation.json` atomically with a clear warning that TPS is not
+  refitted and old TPS output is disabled.
 - Refresh preview and diagnostics after edits.
 
 ## Non-Goals
@@ -76,7 +78,7 @@ This avoids claiming that an old TPS fit still matches the active control set.
 
 ## UI
 
-The M9 side panel should add a compact match inspector:
+The M9 side panel should add a compact section titled `Advanced Match Inspector`:
 
 ```text
 Match I / N
@@ -95,8 +97,14 @@ Controls:
 
 The existing layer toggles stay unchanged.
 
-M9 does not need a scrollable table. Previous/next navigation is enough to make
-the real sample inspectable.
+The section must show a warning near the controls:
+
+```text
+Toggle Use does not refit TPS; saving disables stale TPS.
+```
+
+M9 does not need a scrollable table. Previous/next navigation is enough for an
+advanced inspection escape hatch.
 
 ## Persistence
 
@@ -127,10 +135,12 @@ Manual verification:
 
 ## Completion Criteria
 
-- Match inspector is visible in the GPUI panel.
+- Advanced Match Inspector is visible in the GPUI panel.
 - Match usage can be toggled.
 - Diagnostics update after a toggle.
 - Edited annotation can be saved.
+- The UI warns that saving after match edits disables stale TPS and does not
+  recalibrate the image.
 - Reopened annotation preserves edited match usage.
 - `cargo test -p app_gpui` passes.
 - Workspace Rust and Python checks continue to pass.

@@ -1,8 +1,8 @@
-# M9 Interactive Match Diagnostics Implementation Plan
+# M9 Advanced Match Inspector Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Add interactive matched-star diagnostics to the GPUI app, including match navigation, `used_for_fit` toggling, residual metric recomputation, and atomic annotation saving.
+**Goal:** Add an advanced matched-star inspector to the GPUI app, including match navigation, explicit `used_for_fit` toggling, residual metric recomputation, stale-TPS warning, and atomic annotation saving.
 
 **Architecture:** Keep annotation editing logic in `crates/app_gpui/src/lib.rs` so it can be unit tested without opening a native window. Keep `crates/app_gpui/src/main.rs` focused on controls, status text, preview refresh, and save actions.
 
@@ -34,7 +34,7 @@
 - [x] Replace the original annotation path atomically.
 - [x] Add a test that saves and reparses schema-valid JSON with edited match state.
 
-### Task 3: GPUI Match Inspector
+### Task 3: GPUI Advanced Match Inspector
 
 **Files:**
 - Modify: `crates/app_gpui/src/main.rs`
@@ -44,6 +44,7 @@
 - [x] Add `Toggle Use` control that calls the headless edit function.
 - [x] Add `Save Annotation` control.
 - [x] Display detected id, catalog id, used state, and residual length for the selected match.
+- [x] Label the section as advanced and warn that saving does not refit TPS.
 - [x] Refresh preview and diagnostics after match edits.
 - [x] Run `cargo build -p app_gpui`.
 

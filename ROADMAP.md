@@ -322,14 +322,15 @@ Verification notes:
 - The real-sample launch writes `/tmp/constellation-lines-dsc03748/tps-after-quality/gpui-preview.png`, an `RGBA` PNG at `7968 x 5320`.
 - M8 keeps editing, mask support, style controls, solver launch, and match disabling for later milestones.
 
-### M9: Interactive Match Diagnostics
+### M9: Advanced Match Inspector
 
 - [x] Display detected stars and catalog stars as separate layers.
 - [x] Display matched star pairs.
 - [x] Display residual vectors.
-- [x] Allow disabling a bad matched control point.
+- [x] Provide an advanced control for disabling a matched control point.
 - [x] Recompute residual metrics after match usage changes and mark stale TPS output invalid.
 - [x] Persist match usage state in `annotation.json`.
+- [x] Warn that the GUI does not refit TPS and saving disables stale TPS output.
 
 Verification:
 
@@ -345,22 +346,26 @@ Verification notes:
 - `PYTHONPATH=python python -m pytest python` passes.
 - `cargo test -p app_gpui` passes with 12 unit tests, including match summary extraction, `used_for_fit` toggling, residual vector sync, stale TPS invalidation, invalid index errors, and atomic annotation save.
 - `timeout 30s cargo run -p app_gpui -- --image /tmp/constellation-lines-dsc03748/render.jpg --annotation /tmp/constellation-lines-dsc03748/tps-after-quality/annotation.json` reaches the GPUI event loop and is terminated by `timeout`.
-- M9 does not refit TPS in Rust. Match edits set `quality.rms_after_tps_px=null`, disable the existing residual correction, and record `match_editor: updated used_for_fit ... tps_stale=true`.
+- M9 is positioned as `Advanced Match Inspector`, not the primary workflow. It does not refit TPS in Rust. Match edits set `quality.rms_after_tps_px=null`, disable the existing residual correction, and record `match_editor: updated used_for_fit ... tps_stale=true`.
 - Wiring GPUI to Python TPS recompute remains future work.
 
-### M10: Style and Export Polish
+### M10: Usable GPUI App Workflow And Export Polish
 
+- [ ] Keep the first screen focused on the image workspace.
+- [ ] Improve app launch and usage documentation.
 - [ ] Add UI controls for line width, opacity, color, glow, star dot size, label size, and label visibility.
 - [ ] Add style presets.
 - [ ] Save style settings separately from solving data when appropriate.
 - [ ] Add export path selection.
 - [ ] Add clear success/failure messages.
+- [ ] Keep Advanced Match Inspector secondary and avoid expanding manual match editing.
 
 Verification:
 
 - [ ] Style changes update preview without re-running the solver.
 - [ ] Composite export reflects the active style and mask.
 - [ ] Overlay export remains available.
+- [ ] App usage is clear without reading implementation notes.
 
 ### M11: Profiling and Optional Rust Solver Kernels
 
@@ -410,6 +415,7 @@ Verification:
 
 ## Future Work
 
+- Add residual diagnostics view: top outliers sorted by residual length, click residual vector to inspect the match, threshold highlighting, center RMS vs edge RMS, residual vs radius, TPS usable/rejected control distribution, and control-point coverage bbox/ratios.
 - Wire GPUI match edits to a Python residual/TPS recompute command.
 - Add full project files that bundle image paths, annotation data, mask path, style settings, and export settings.
 - Add batch mode after the single-image workflow is stable.

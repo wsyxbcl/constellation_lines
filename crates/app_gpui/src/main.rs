@@ -323,7 +323,12 @@ impl Render for ViewerApp {
                                     .mt_4()
                                     .text_lg()
                                     .font_weight(gpui::FontWeight::BOLD)
-                                    .child("Match"),
+                                    .child("Advanced Match Inspector"),
+                            )
+                            .child(
+                                div().text_xs().text_color(rgb(0xd6b26d)).child(
+                                    "Toggle Use does not refit TPS; saving disables stale TPS.",
+                                ),
                             )
                             .child(toolbar_button(
                                 "Prev Match",
