@@ -2,10 +2,12 @@
 
 ## Summary
 
-M7 adds the real matched-star residual data path. The solver will map matched
-stars returned by tetra3 into render-image top-left pixel coordinates, write those
-stars into `annotation.json`, compute global-projection residual diagnostics, and
-prepare reliable TPS control points when the residual sanity gate passes.
+M7 adds the real matched-star residual data path. The solver will evaluate
+plausible tetra3 centroid coordinate orders, map matched stars into render-image
+top-left pixel coordinates only when the residual sanity gate supports that
+interpretation, write those stars into `annotation.json`, compute
+global-projection residual diagnostics, and prepare reliable TPS control counts
+when the residual sanity gate passes.
 
 M7 does not require real-sample TPS correction to be applied. If TPS is disabled,
 or if the matched-star residuals fail sanity checks, the output remains
@@ -86,7 +88,9 @@ star_matching: render_scale x=1.0 y=1.0
 ## Centroid Coordinate Order
 
 M7 must not unconditionally assume tetra3 `matched_centroids` are `(row, col)` or
-`(x, y)`. It must evaluate plausible coordinate orders by residual sanity.
+`(x, y)`. It must evaluate plausible coordinate orders by residual sanity and
+record the selected interpretation as an implementation decision, not as an
+absolute claim about tetra3's API.
 
 The two candidate interpretations are:
 
@@ -95,8 +99,9 @@ The two candidate interpretations are:
 
 For each candidate, M7 maps detected centroids to render-image pixels, projects the
 matched catalog stars through the global projection model, and computes residual
-lengths. The selected order is the candidate with the lower median residual if it
-passes sanity thresholds. Diagnostics must record the selected or rejected order:
+lengths. The selected order is the candidate with the lower median residual only
+when it passes the residual sanity gate. Diagnostics must record the selected or
+rejected order:
 
 ```text
 star_matching: centroid_order=xy
@@ -120,6 +125,14 @@ M7 should use a stable tetra3 interface or data returned by the solve result to 
 package catalog tables such as `star_catalog_IDs` and `star_table`, the
 implementation must isolate that access behind a small adapter and document it as
 a tetra3 compatibility risk.
+
+The adapter must record its source and tetra3 version in diagnostics when possible:
+
+```text
+star_matching: catalog_adapter source=tetra3.star_catalog_IDs+star_table tetra3_version=...
+```
+
+If the version cannot be discovered, record `tetra3_version=unknown`.
 
 If RA/Dec cannot be reliably loaded for a matched catalog ID, that match is skipped
 for `stars.catalog`, `stars.matches`, residual vectors, and TPS controls. The skip
@@ -171,7 +184,14 @@ The gate passes only when:
 - median residual is finite and below `MAX_MEDIAN_RESIDUAL_PX`;
 - RMS residual is finite and below `MAX_RMS_RESIDUAL_PX`;
 - if both centroid-order candidates pass, the better median residual is at least
-  `MAX_AMBIGUOUS_MEDIAN_RATIO` times better than the other candidate.
+  `MAX_AMBIGUOUS_MEDIAN_RATIO` times better than the other candidate, expressed as:
+
+```text
+worse_median_px / better_median_px >= MAX_AMBIGUOUS_MEDIAN_RATIO
+```
+
+If `better_median_px` is zero, the implementation must treat the ordering as
+unambiguous only when the other candidate has a positive finite median residual.
 
 If the gate fails, M7 still writes residual diagnostics for inspection when a best
 candidate can be selected, but no TPS controls are marked usable. The diagnostics
@@ -198,14 +218,16 @@ M7 writes existing schema v0.1 fields only:
 - `stars.matches`
 - `diagnostics.residual_vectors`
 - `diagnostics.solver_messages`
-- `diagnostics.tps_control_points`
 - `quality.rms_before_tps_px`
 - `quality.rms_after_tps_px`
 - `quality.max_residual_px`
 - `projection.residual_correction`
 
 No new required fields are added. Extra debug details should remain in
-`diagnostics.solver_messages` or `diagnostics.tps_control_points`.
+`diagnostics.solver_messages`. `diagnostics.tps_control_points` may be written only
+because the current Rust `AnnotationDocument` type explicitly supports that
+optional field. M7 must not rely on unknown JSON fields for control-point data. A
+richer control-point schema is deferred to annotation schema v0.2.
 
 ## TPS Behavior
 
@@ -252,7 +274,7 @@ Required unit coverage:
 - residual sanity failure disables TPS control points;
 - generated annotation shape still matches schema v0.1 expectations.
 
-The real smoke success criteria are:
+The ideal real smoke completion criteria are:
 
 - `stars.detected` is not empty;
 - `stars.catalog` is not empty;
@@ -260,6 +282,11 @@ The real smoke success criteria are:
 - `diagnostics.residual_vectors` is not empty;
 - diagnostics record centroid order, crop origin, mapping scale, and mapped counts;
 - if TPS is not applied, diagnostics clearly state why.
+
+If the catalog adapter fails, the solver must still write a schema-valid
+annotation and record `star_matching: skipped_catalog_coordinate count=...`.
+However, that state is a blocking follow-up and does not count as complete M7
+residual-path success.
 
 ## Implementation Notes
 
