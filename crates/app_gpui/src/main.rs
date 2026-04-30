@@ -4,16 +4,56 @@ use app_gpui::{
     MatchSummary, ViewerArgs, ViewerError, ViewerProject, ViewerStyle,
 };
 use gpui::{
-    div, img, prelude::*, px, rgb, size, App, Application, Bounds, Context, SharedString,
-    StatefulInteractiveElement, Window, WindowBounds, WindowOptions,
+    div, img, prelude::*, px, rgb, size, App, Application, Bounds, Context, PathPromptOptions,
+    SharedString, StatefulInteractiveElement, Window, WindowBounds, WindowOptions,
 };
 use std::env;
 use std::path::PathBuf;
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct StartupArgs {
+    image_path: Option<PathBuf>,
+    annotation_path: Option<PathBuf>,
+    output_dir: Option<PathBuf>,
+}
+
+impl StartupArgs {
+    fn parse(args: impl IntoIterator<Item = String>) -> Result<Self, ViewerError> {
+        let mut image_path = None;
+        let mut annotation_path = None;
+        let mut output_dir = None;
+        let mut args = args.into_iter();
+        while let Some(arg) = args.next() {
+            match arg.as_str() {
+                "--image" => image_path = args.next().map(PathBuf::from),
+                "--annotation" => annotation_path = args.next().map(PathBuf::from),
+                "--output-dir" => output_dir = args.next().map(PathBuf::from),
+                _ => return Err(ViewerError::Usage),
+            }
+        }
+        Ok(Self {
+            image_path,
+            annotation_path,
+            output_dir,
+        })
+    }
+
+    fn into_viewer_args(self) -> Option<ViewerArgs> {
+        Some(ViewerArgs {
+            image_path: self.image_path,
+            annotation_path: self.annotation_path?,
+            output_dir: self.output_dir,
+        })
+    }
+}
+
 struct ViewerApp {
-    project: ViewerProject,
+    project: Option<ViewerProject>,
+    pending_image_path: Option<PathBuf>,
+    pending_annotation_path: Option<PathBuf>,
+    output_dir: Option<PathBuf>,
     layers: LayerState,
-    preview_path: PathBuf,
+    preview_path: Option<PathBuf>,
     preview_generation: u64,
     style: ViewerStyle,
     selected_match_index: usize,
@@ -32,9 +72,12 @@ impl ViewerApp {
         let style = ViewerStyle::default();
         render_preview_png(&project, &layers, style, &preview_path)?;
         Ok(Self {
-            project,
+            pending_image_path: Some(project.image_path.clone()),
+            pending_annotation_path: Some(project.annotation_path.clone()),
+            output_dir: Some(project.output_dir.clone()),
+            project: Some(project),
             layers,
-            preview_path,
+            preview_path: Some(preview_path),
             preview_generation,
             style,
             selected_match_index: 0,
@@ -43,6 +86,111 @@ impl ViewerApp {
             pan_y: 0.0,
             status: "Ready".to_string(),
         })
+    }
+
+    fn empty(startup: StartupArgs) -> Self {
+        Self {
+            project: None,
+            pending_image_path: startup.image_path,
+            pending_annotation_path: startup.annotation_path,
+            output_dir: startup.output_dir,
+            layers: LayerState::default(),
+            preview_path: None,
+            preview_generation: 0,
+            style: ViewerStyle::default(),
+            selected_match_index: 0,
+            zoom: 0.12,
+            pan_x: 0.0,
+            pan_y: 0.0,
+            status: "Open an annotation to begin".to_string(),
+        }
+    }
+
+    fn choose_annotation(&mut self, _: &gpui::ClickEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let receiver = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Open annotation.json".into()),
+        });
+        self.status = "Opening annotation picker".to_string();
+        cx.spawn(async move |this, cx| {
+            let result = receiver.await;
+            let _ = this.update(cx, |this, cx| {
+                match result {
+                    Ok(Ok(Some(paths))) => {
+                        if let Some(path) = paths.into_iter().next() {
+                            this.pending_annotation_path = Some(path);
+                            this.try_load_pending_project();
+                        } else {
+                            this.status = "No annotation selected".to_string();
+                        }
+                    }
+                    Ok(Ok(None)) => this.status = "Annotation selection cancelled".to_string(),
+                    Ok(Err(error)) => this.status = format!("Annotation picker failed: {error}"),
+                    Err(error) => this.status = format!("Annotation picker failed: {error}"),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn choose_image(&mut self, _: &gpui::ClickEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let receiver = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Open render image".into()),
+        });
+        self.status = "Opening image picker".to_string();
+        cx.spawn(async move |this, cx| {
+            let result = receiver.await;
+            let _ = this.update(cx, |this, cx| {
+                match result {
+                    Ok(Ok(Some(paths))) => {
+                        if let Some(path) = paths.into_iter().next() {
+                            this.pending_image_path = Some(path);
+                            this.try_load_pending_project();
+                        } else {
+                            this.status = "No image selected".to_string();
+                        }
+                    }
+                    Ok(Ok(None)) => this.status = "Image selection cancelled".to_string(),
+                    Ok(Err(error)) => this.status = format!("Image picker failed: {error}"),
+                    Err(error) => this.status = format!("Image picker failed: {error}"),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn try_load_pending_project(&mut self) {
+        let Some(annotation_path) = self.pending_annotation_path.clone() else {
+            self.status = "Select annotation.json".to_string();
+            return;
+        };
+        let args = ViewerArgs {
+            image_path: self.pending_image_path.clone(),
+            annotation_path,
+            output_dir: self.output_dir.clone(),
+        };
+        match app_gpui::load_project(args).and_then(Self::new) {
+            Ok(next) => {
+                *self = next;
+                self.status = "Project loaded".to_string();
+            }
+            Err(ViewerError::MissingImagePath) => {
+                self.status =
+                    "Annotation has no render_image_path; select a render image".to_string();
+            }
+            Err(error) => {
+                self.status = format!("Project load failed: {error}");
+            }
+        }
     }
 
     fn toggle_lines(&mut self, _: &gpui::ClickEvent, _: &mut Window, cx: &mut Context<Self>) {
@@ -101,7 +249,12 @@ impl ViewerApp {
     }
 
     fn export(&mut self, _: &gpui::ClickEvent, _: &mut Window, cx: &mut Context<Self>) {
-        match export_outputs(&self.project, self.style) {
+        let Some(project) = self.project.as_ref() else {
+            self.status = "Open a project before exporting".to_string();
+            cx.notify();
+            return;
+        };
+        match export_outputs(project, self.style) {
             Ok(paths) => {
                 self.status = format!(
                     "Exported {}, {}, and {}",
@@ -153,7 +306,12 @@ impl ViewerApp {
     }
 
     fn previous_match(&mut self, _: &gpui::ClickEvent, _: &mut Window, cx: &mut Context<Self>) {
-        let total = self.project.annotation.stars.matches.len();
+        let Some(project) = self.project.as_ref() else {
+            self.status = "Open a project before inspecting matches".to_string();
+            cx.notify();
+            return;
+        };
+        let total = project.annotation.stars.matches.len();
         if total == 0 {
             self.status = "No matches".to_string();
         } else {
@@ -164,7 +322,12 @@ impl ViewerApp {
     }
 
     fn next_match(&mut self, _: &gpui::ClickEvent, _: &mut Window, cx: &mut Context<Self>) {
-        let total = self.project.annotation.stars.matches.len();
+        let Some(project) = self.project.as_ref() else {
+            self.status = "Open a project before inspecting matches".to_string();
+            cx.notify();
+            return;
+        };
+        let total = project.annotation.stars.matches.len();
         if total == 0 {
             self.status = "No matches".to_string();
         } else {
@@ -180,10 +343,14 @@ impl ViewerApp {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        match toggle_match_used_for_fit(&mut self.project.annotation, self.selected_match_index) {
+        let Some(project) = self.project.as_mut() else {
+            self.status = "Open a project before editing matches".to_string();
+            cx.notify();
+            return;
+        };
+        match toggle_match_used_for_fit(&mut project.annotation, self.selected_match_index) {
             Ok(summary) => {
-                self.project.summary =
-                    DiagnosticsSummary::from_annotation(&self.project.annotation);
+                project.summary = DiagnosticsSummary::from_annotation(&project.annotation);
                 match self.write_preview() {
                     Ok(()) => {
                         self.status = format!(
@@ -200,9 +367,14 @@ impl ViewerApp {
     }
 
     fn save_annotation(&mut self, _: &gpui::ClickEvent, _: &mut Window, cx: &mut Context<Self>) {
-        match save_annotation_atomic(&self.project) {
+        let Some(project) = self.project.as_ref() else {
+            self.status = "Open a project before saving".to_string();
+            cx.notify();
+            return;
+        };
+        match save_annotation_atomic(project) {
             Ok(()) => {
-                self.status = format!("Saved {}", self.project.annotation_path.display());
+                self.status = format!("Saved {}", project.annotation_path.display());
             }
             Err(error) => {
                 self.status = format!("Save failed: {error}");
@@ -220,19 +392,101 @@ impl ViewerApp {
     }
 
     fn write_preview(&mut self) -> Result<(), ViewerError> {
+        let Some(project) = self.project.as_ref() else {
+            return Err(ViewerError::Usage);
+        };
         self.preview_generation += 1;
-        self.preview_path =
-            preview_path_for_annotation(&self.project.annotation_path, self.preview_generation);
-        render_preview_png(&self.project, &self.layers, self.style, &self.preview_path)
+        let preview_path =
+            preview_path_for_annotation(&project.annotation_path, self.preview_generation);
+        render_preview_png(project, &self.layers, self.style, &preview_path)?;
+        self.preview_path = Some(preview_path);
+        Ok(())
     }
 }
 
 impl Render for ViewerApp {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let summary = &self.project.summary;
-        let selected_match = match_summary(&self.project.annotation, self.selected_match_index);
-        let image_width = self.project.annotation.image.width_px as f32 * self.zoom;
-        let image_height = self.project.annotation.image.height_px as f32 * self.zoom;
+        let Some(project) = self.project.as_ref() else {
+            return div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .bg(rgb(0x171717))
+                .text_color(rgb(0xe5e5e5))
+                .child(
+                    div()
+                        .h(px(44.0))
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_2()
+                        .px_3()
+                        .border_b_1()
+                        .border_color(rgb(0x333333))
+                        .child(toolbar_button(
+                            "Open Annotation",
+                            cx.listener(Self::choose_annotation),
+                        ))
+                        .child(toolbar_button("Open Image", cx.listener(Self::choose_image))),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(
+                            div()
+                                .w(px(520.0))
+                                .flex()
+                                .flex_col()
+                                .gap_3()
+                                .p_4()
+                                .border_1()
+                                .border_color(rgb(0x333333))
+                                .bg(rgb(0x202020))
+                                .child(
+                                    div()
+                                        .text_lg()
+                                        .font_weight(gpui::FontWeight::BOLD)
+                                        .child("Open Project"),
+                                )
+                                .child(label("Select annotation.json first. If it records image.render_image_path, the image opens automatically.".to_string()))
+                                .child(label(format!(
+                                    "annotation: {}",
+                                    format_path(self.pending_annotation_path.as_ref())
+                                )))
+                                .child(label(format!(
+                                    "image: {}",
+                                    format_path(self.pending_image_path.as_ref())
+                                )))
+                                .child(label(format!(
+                                    "output dir: {}",
+                                    format_path(self.output_dir.as_ref())
+                                )))
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .text_color(rgb(0xd6b26d))
+                                        .child(self.status.clone()),
+                                ),
+                        ),
+                );
+        };
+        let Some(preview_path) = self.preview_path.as_ref() else {
+            return div()
+                .size_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(rgb(0x171717))
+                .text_color(rgb(0xe5e5e5))
+                .child("Preview is not ready");
+        };
+        let summary = &project.summary;
+        let selected_match = match_summary(&project.annotation, self.selected_match_index);
+        let image_width = project.annotation.image.width_px as f32 * self.zoom;
+        let image_height = project.annotation.image.height_px as f32 * self.zoom;
         div()
             .size_full()
             .flex()
@@ -279,7 +533,7 @@ impl Render for ViewerApp {
                                     .left(px(self.pan_x))
                                     .top(px(self.pan_y))
                                     .child(
-                                        img(self.preview_path.clone())
+                                        img(preview_path.clone())
                                             .w(px(image_width))
                                             .h(px(image_height)),
                                     ),
@@ -387,7 +641,7 @@ impl Render for ViewerApp {
                             .child(label(format!("centroid order: {}", summary.centroid_order)))
                             .child(label(format!(
                                 "export dir: {}",
-                                self.project.output_dir.display()
+                                project.output_dir.display()
                             )))
                             .child(
                                 div()
@@ -428,26 +682,39 @@ impl Render for ViewerApp {
 }
 
 fn main() {
-    let args = match ViewerArgs::parse(env::args().skip(1)) {
+    let startup = match StartupArgs::parse(env::args().skip(1)) {
         Ok(args) => args,
         Err(error) => {
             eprintln!("app_gpui: {error}");
             std::process::exit(2);
         }
     };
-    let project = match app_gpui::load_project(args) {
-        Ok(project) => project,
-        Err(error) => {
-            eprintln!("app_gpui: {error}");
-            std::process::exit(1);
+    let app = if let Some(args) = startup.clone().into_viewer_args() {
+        match app_gpui::load_project(args.clone()) {
+            Ok(project) => match ViewerApp::new(project) {
+                Ok(app) => app,
+                Err(error) => {
+                    eprintln!("app_gpui: {error}");
+                    std::process::exit(1);
+                }
+            },
+            Err(error @ ViewerError::MissingImagePath)
+            | Err(error @ ViewerError::ImageDoesNotExist(_)) => {
+                let mut app = ViewerApp::empty(StartupArgs {
+                    image_path: args.image_path,
+                    annotation_path: Some(args.annotation_path),
+                    output_dir: args.output_dir,
+                });
+                app.status = format!("{error}; select a render image");
+                app
+            }
+            Err(error) => {
+                eprintln!("app_gpui: {error}");
+                std::process::exit(1);
+            }
         }
-    };
-    let app = match ViewerApp::new(project) {
-        Ok(app) => app,
-        Err(error) => {
-            eprintln!("app_gpui: {error}");
-            std::process::exit(1);
-        }
+    } else {
+        ViewerApp::empty(startup)
     };
 
     Application::new().run(move |cx: &mut App| {
@@ -536,4 +803,48 @@ fn format_optional(value: Option<f64>) -> String {
     value
         .map(|value| format!("{value:.3}"))
         .unwrap_or_else(|| "none".to_string())
+}
+
+fn format_path(path: Option<&PathBuf>) -> String {
+    path.map(|path| path.display().to_string())
+        .unwrap_or_else(|| "not selected".to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn startup_args_allow_empty_gui_launch() {
+        let args = StartupArgs::parse(Vec::<String>::new()).unwrap();
+        assert_eq!(
+            args,
+            StartupArgs {
+                image_path: None,
+                annotation_path: None,
+                output_dir: None,
+            }
+        );
+        assert!(args.into_viewer_args().is_none());
+    }
+
+    #[test]
+    fn startup_args_accept_scripted_launch() {
+        let args = StartupArgs::parse([
+            "--image".to_string(),
+            "render.jpg".to_string(),
+            "--annotation".to_string(),
+            "annotation.json".to_string(),
+            "--output-dir".to_string(),
+            "out".to_string(),
+        ])
+        .unwrap();
+        let viewer_args = args.into_viewer_args().unwrap();
+        assert_eq!(viewer_args.image_path, Some(PathBuf::from("render.jpg")));
+        assert_eq!(
+            viewer_args.annotation_path,
+            PathBuf::from("annotation.json")
+        );
+        assert_eq!(viewer_args.output_dir, Some(PathBuf::from("out")));
+    }
 }

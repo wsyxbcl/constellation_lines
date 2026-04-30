@@ -15,7 +15,8 @@ This branch is a usable preview, not a packaged product.
 - Python still owns RAW loading and astronomy solving.
 - Rust owns schema parsing, rendering, and the GPUI app.
 - The boundary between them is `annotation.json`.
-- The app does not yet run the solver internally.
+- The app opens existing images and annotations; users manage the Python solver
+  environment separately.
 - Mask editing and packaging installers are future work.
 
 ## Requirements
@@ -33,7 +34,8 @@ the workflow script.
 
 ## Quick Start
 
-Use the integrated workflow script:
+Use the integrated workflow script when you want solve, initial render, and GUI
+launch in one command:
 
 ```bash
 scripts/constellation_gpui.sh \
@@ -79,7 +81,17 @@ Source RAW/JPEG files are never modified. All generated files are written to
 
 ## GPUI App
 
-To open an existing solved annotation:
+To open the app and choose files from the UI:
+
+```bash
+cargo run -p app_gpui
+```
+
+Choose `annotation.json` first. If the annotation records
+`image.render_image_path`, the image opens automatically. If that field is
+missing or stale, choose the render JPEG/PNG manually.
+
+To open an existing solved annotation from a script:
 
 ```bash
 cargo run -p app_gpui -- \
@@ -90,6 +102,7 @@ cargo run -p app_gpui -- \
 
 The app supports:
 
+- native file selection for the annotation and render image;
 - image preview with constellation overlay;
 - layer toggles for lines, detected stars, catalog stars, matches, and residuals;
 - line width, opacity, and white/warm/cyan color presets;

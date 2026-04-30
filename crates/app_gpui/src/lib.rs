@@ -9,7 +9,7 @@ use thiserror::Error;
 
 #[derive(Debug, Error)]
 pub enum ViewerError {
-    #[error("usage: app_gpui [--image <path>] --annotation <path>")]
+    #[error("usage: app_gpui [--image <path>] [--annotation <path>] [--output-dir <path>]")]
     Usage,
     #[error("annotation image.render_image_path is missing; pass --image <path>")]
     MissingImagePath,

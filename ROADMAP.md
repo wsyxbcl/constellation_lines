@@ -399,6 +399,32 @@ Verification:
 - [x] `cargo test --workspace` passes.
 - [x] `PYTHONPATH=python python -m pytest python` passes.
 
+### R1: App-First Preview Workflow
+
+- [x] Keep Python solving environment user-managed for the preview release.
+- [x] Keep the Rust app limited to opening an edited JPEG/PNG plus `annotation.json`.
+- [x] Allow the GPUI app to start without CLI file arguments.
+- [x] Add native file selection for `annotation.json`.
+- [x] Add native file selection for render images when the annotation cannot infer one.
+- [x] Keep CLI argument launch working for scripted workflows.
+
+Verification:
+
+- [x] `cargo build -p app_gpui` passes.
+- [x] `cargo test -p app_gpui` passes.
+- [x] Existing workspace Rust and Python checks still pass.
+
+Verification notes:
+
+- `cargo test -p app_gpui` passes.
+- `cargo fmt --all -- --check` passes.
+- `cargo clippy --workspace --all-targets -- -D warnings` passes.
+- `cargo test --workspace` passes.
+- `PYTHONPATH=python python -m pytest python` passes.
+- `app_gpui` now accepts no CLI arguments and shows an app-first open screen.
+- Native file selection can choose `annotation.json` first and then a render image when the annotation cannot infer one.
+- Existing `--image`, `--annotation`, and `--output-dir` launch arguments still work for scripts.
+
 ### M11: Profiling and Optional Rust Solver Kernels
 
 - [ ] Profile the Python solver on representative images.
