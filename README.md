@@ -93,7 +93,9 @@ missing or stale, choose the render JPEG/PNG manually.
 
 While viewing a project, use `Replace Image` to swap the background JPEG/PNG
 without rerunning the solver. The replacement image must have the same pixel
-dimensions and geometry as the annotation.
+dimensions and geometry as the annotation. Small centered crops are adapted for
+camera JPEG variants such as a RAW solve at `7968 x 5320` and a JPEG at
+`7960 x 5312`.
 
 To open an existing solved annotation from a script:
 

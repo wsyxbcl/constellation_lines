@@ -7,6 +7,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use thiserror::Error;
 
+const MAX_CENTER_CROP_ADAPT_DELTA_PX: u32 = 64;
+
 #[derive(Debug, Error)]
 pub enum ViewerError {
     #[error("usage: app_gpui [--image <path>] [--annotation <path>] [--output-dir <path>]")]
@@ -235,7 +237,29 @@ pub fn replace_project_image(
     project: &mut ViewerProject,
     image_path: PathBuf,
 ) -> Result<(), ViewerError> {
-    let image = load_render_image_for_annotation(&image_path, &project.annotation)?;
+    if !image_path.exists() {
+        return Err(ViewerError::ImageDoesNotExist(image_path));
+    }
+    let image = image::open(&image_path)?;
+    let (actual_width, actual_height) = image.dimensions();
+    if actual_width != project.annotation.image.width_px
+        || actual_height != project.annotation.image.height_px
+    {
+        let adjustment = CenterCropAdjustment::from_dimensions(
+            project.annotation.image.width_px,
+            project.annotation.image.height_px,
+            actual_width,
+            actual_height,
+        )
+        .ok_or(ViewerError::DimensionMismatch {
+            expected_width: project.annotation.image.width_px,
+            expected_height: project.annotation.image.height_px,
+            actual_width,
+            actual_height,
+        })?;
+        apply_center_crop_adjustment(&mut project.annotation, &image_path, adjustment);
+        project.summary = DiagnosticsSummary::from_annotation(&project.annotation);
+    }
     project.image_path = image_path;
     project.image = image;
     Ok(())
@@ -259,6 +283,113 @@ pub fn load_render_image_for_annotation(
         });
     }
     Ok(image)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct CenterCropAdjustment {
+    new_width_px: u32,
+    new_height_px: u32,
+    offset_x_px: f64,
+    offset_y_px: f64,
+}
+
+impl CenterCropAdjustment {
+    fn from_dimensions(
+        old_width_px: u32,
+        old_height_px: u32,
+        new_width_px: u32,
+        new_height_px: u32,
+    ) -> Option<Self> {
+        if new_width_px > old_width_px || new_height_px > old_height_px {
+            return None;
+        }
+        let delta_width = old_width_px - new_width_px;
+        let delta_height = old_height_px - new_height_px;
+        if delta_width > MAX_CENTER_CROP_ADAPT_DELTA_PX
+            || delta_height > MAX_CENTER_CROP_ADAPT_DELTA_PX
+            || !delta_width.is_multiple_of(2)
+            || !delta_height.is_multiple_of(2)
+        {
+            return None;
+        }
+        Some(Self {
+            new_width_px,
+            new_height_px,
+            offset_x_px: f64::from(delta_width / 2),
+            offset_y_px: f64::from(delta_height / 2),
+        })
+    }
+}
+
+fn apply_center_crop_adjustment(
+    annotation: &mut AnnotationDocument,
+    image_path: &Path,
+    adjustment: CenterCropAdjustment,
+) {
+    annotation.image.width_px = adjustment.new_width_px;
+    annotation.image.height_px = adjustment.new_height_px;
+    annotation.image.render_image_path = Some(image_path.display().to_string());
+    annotation.source_geometry.render_image_path = Some(image_path.display().to_string());
+    shift_point(&mut annotation.projection.center_px, adjustment);
+    for line in &mut annotation.constellations.lines {
+        for point in &mut line.points_px {
+            shift_point(point, adjustment);
+        }
+    }
+    for star in &mut annotation.stars.detected {
+        shift_point(&mut star.position_px, adjustment);
+    }
+    for star in &mut annotation.stars.catalog {
+        if let Some(point) = &mut star.projected_position_px {
+            shift_point(point, adjustment);
+        }
+    }
+    for vector in &mut annotation.diagnostics.residual_vectors {
+        shift_point(&mut vector.from_px, adjustment);
+        shift_point(&mut vector.to_px, adjustment);
+    }
+    if let Some(control_points) = &mut annotation.diagnostics.tps_control_points {
+        for point in control_points {
+            shift_json_point(point, "source_px", adjustment);
+            shift_json_point(point, "target_px", adjustment);
+            shift_json_point(point, "predicted_px", adjustment);
+            shift_json_point(point, "observed_px", adjustment);
+        }
+    }
+    let messages = annotation
+        .diagnostics
+        .solver_messages
+        .get_or_insert_with(Vec::new);
+    messages.push(format!(
+        "gpui: centered_crop_adapted old_to_new offset_x_px={} offset_y_px={} width={} height={}",
+        adjustment.offset_x_px,
+        adjustment.offset_y_px,
+        adjustment.new_width_px,
+        adjustment.new_height_px
+    ));
+}
+
+fn shift_point(point: &mut PointPx, adjustment: CenterCropAdjustment) {
+    point.x -= adjustment.offset_x_px;
+    point.y -= adjustment.offset_y_px;
+}
+
+fn shift_json_point(value: &mut serde_json::Value, key: &str, adjustment: CenterCropAdjustment) {
+    let Some(point) = value
+        .get_mut(key)
+        .and_then(serde_json::Value::as_object_mut)
+    else {
+        return;
+    };
+    for (coordinate, offset) in [("x", adjustment.offset_x_px), ("y", adjustment.offset_y_px)] {
+        if let Some(number) = point
+            .get(coordinate)
+            .and_then(serde_json::Value::as_f64)
+            .map(|number| number - offset)
+        {
+            point.insert(coordinate.to_string(), serde_json::json!(number));
+        }
+    }
 }
 
 pub fn default_export_paths(output_dir: &Path) -> ExportPaths {
@@ -707,6 +838,49 @@ mod tests {
     }
 
     #[test]
+    fn replace_project_image_adapts_small_center_crop() {
+        let temp_dir = temp_test_dir();
+        let first_image_path = temp_dir.join("input-a.png");
+        let cropped_image_path = temp_dir.join("input-cropped.png");
+        let annotation_path = temp_dir.join("annotation.json");
+        RgbaImage::from_pixel(1000, 667, Rgba([0, 0, 0, 255]))
+            .save(&first_image_path)
+            .unwrap();
+        RgbaImage::from_pixel(992, 659, Rgba([20, 30, 40, 255]))
+            .save(&cropped_image_path)
+            .unwrap();
+        fs::write(&annotation_path, MINIMAL_FIXTURE).unwrap();
+        let mut project = load_project(ViewerArgs {
+            image_path: Some(first_image_path),
+            annotation_path,
+            output_dir: None,
+        })
+        .unwrap();
+
+        replace_project_image(&mut project, cropped_image_path.clone()).unwrap();
+
+        assert_eq!(project.image_path, cropped_image_path);
+        assert_eq!(project.image.dimensions(), (992, 659));
+        assert_eq!(project.annotation.image.width_px, 992);
+        assert_eq!(project.annotation.image.height_px, 659);
+        assert_eq!(project.annotation.projection.center_px.x, 495.5);
+        assert_eq!(project.annotation.projection.center_px.y, 329.0);
+        assert_eq!(
+            project.annotation.constellations.lines[0].points_px[0],
+            PointPx { x: 396.0, y: 276.0 }
+        );
+        assert!(project
+            .annotation
+            .diagnostics
+            .solver_messages
+            .as_ref()
+            .unwrap()
+            .iter()
+            .any(|message| message.starts_with("gpui: centered_crop_adapted ")));
+        fs::remove_dir_all(temp_dir).unwrap();
+    }
+
+    #[test]
     fn replace_project_image_rejects_dimension_mismatch() {
         let temp_dir = temp_test_dir();
         let first_image_path = temp_dir.join("input-a.png");
@@ -715,7 +889,7 @@ mod tests {
         RgbaImage::from_pixel(1000, 667, Rgba([0, 0, 0, 255]))
             .save(&first_image_path)
             .unwrap();
-        RgbaImage::from_pixel(999, 667, Rgba([20, 30, 40, 255]))
+        RgbaImage::from_pixel(991, 667, Rgba([20, 30, 40, 255]))
             .save(&wrong_image_path)
             .unwrap();
         fs::write(&annotation_path, MINIMAL_FIXTURE).unwrap();
@@ -731,7 +905,7 @@ mod tests {
         assert_eq!(project.image_path, first_image_path);
         assert_eq!(
             error.to_string(),
-            "image dimensions do not match annotation: expected 1000x667, got 999x667"
+            "image dimensions do not match annotation: expected 1000x667, got 991x667"
         );
         fs::remove_dir_all(temp_dir).unwrap();
     }

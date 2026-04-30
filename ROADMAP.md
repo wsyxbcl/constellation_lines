@@ -407,6 +407,7 @@ Verification:
 - [x] Add native file selection for `annotation.json`.
 - [x] Add native file selection for render images when the annotation cannot infer one.
 - [x] Allow replacing the background JPEG/PNG while a project is already open.
+- [x] Adapt small centered RAW-to-JPEG dimension crops during background replacement.
 - [x] Keep CLI argument launch working for scripted workflows.
 
 Verification:
@@ -425,6 +426,7 @@ Verification notes:
 - `app_gpui` now accepts no CLI arguments and shows an app-first open screen.
 - Native file selection can choose `annotation.json` first and then a render image when the annotation cannot infer one.
 - `Replace Image` swaps the current background image without reloading or mutating the annotation, while enforcing the annotation dimensions.
+- Small centered crops, for example `7968 x 5320` annotation coordinates replaced by a `7960 x 5312` JPEG, shift render-space coordinates in memory and record a `gpui: centered_crop_adapted ...` diagnostic.
 - Existing `--image`, `--annotation`, and `--output-dir` launch arguments still work for scripts.
 
 ### M11: Profiling and Optional Rust Solver Kernels
