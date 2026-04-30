@@ -378,6 +378,27 @@ Verification notes:
 - `timeout 30s cargo run -p app_gpui -- --image /tmp/constellation-lines-dsc03748/render.jpg --annotation /tmp/constellation-lines-dsc03748/tps-after-quality/annotation.json --output-dir /tmp/constellation-lines-gpui-m10` reaches the GPUI event loop and is terminated by `timeout`.
 - Export output directory is created on Export, not at app launch.
 
+### R0: `constellation-gpui` Preview Release Candidate
+
+- [x] Cut the `constellation-gpui` branch from the current GPUI preview work.
+- [x] Define preview release scope and limitations.
+- [x] Add one user-facing workflow script for solve -> render -> GPUI.
+- [x] Rewrite README around the user workflow first.
+- [x] Verify script syntax and help output.
+- [x] Verify existing Rust and Python tests.
+- [x] Verify integrated render path without launching GUI.
+- [x] Commit release-candidate integration.
+
+Verification:
+
+- [x] `bash -n scripts/constellation_gpui.sh scripts/smoke_real_sample.sh` passes.
+- [x] `scripts/constellation_gpui.sh --help` prints usage.
+- [x] `scripts/constellation_gpui.sh --raw /home/wsyxbcl/Downloads/Telegram\ Desktop/DSC03748.ARW --image /tmp/constellation-lines-dsc03748/render.jpg --output-dir /tmp/constellation-lines-dsc03748/tps-after-quality --skip-solve --no-gui` renders `composite.png` and `overlay.png` from an existing annotation.
+- [x] `cargo fmt --all -- --check` passes.
+- [x] `cargo clippy --workspace --all-targets -- -D warnings` passes.
+- [x] `cargo test --workspace` passes.
+- [x] `PYTHONPATH=python python -m pytest python` passes.
+
 ### M11: Profiling and Optional Rust Solver Kernels
 
 - [ ] Profile the Python solver on representative images.

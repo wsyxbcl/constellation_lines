@@ -1,45 +1,142 @@
-# constellation-lines
+# constellation-gpui
 
-`constellation-lines` is a single-image constellation annotation tool for
-wide-angle astrophotography.
+`constellation-gpui` is a preview build of a single-image constellation annotation
+tool for wide-angle astrophotography.
 
-The v1 workflow is built around a stable `annotation.json` boundary:
+It solves one RAW/render-image pair, writes a human-inspectable
+`annotation.json`, renders initial PNG outputs, and opens a native GPUI preview
+app for inspection, style tuning, and export.
 
-1. Python solves the image and emits astronomy/calibration data.
-2. Rust reads the annotation data and renders overlays, masks, previews, and exports.
-3. A later GPUI app will provide the interactive finishing workflow.
+## Preview Status
+
+This branch is a usable preview, not a packaged product.
+
+- Linux desktop development is the current target.
+- Python still owns RAW loading and astronomy solving.
+- Rust owns schema parsing, rendering, and the GPUI app.
+- The boundary between them is `annotation.json`.
+- The app does not yet run the solver internally.
+- Mask editing and packaging installers are future work.
+
+## Requirements
+
+Install or provide:
+
+- Rust and Cargo;
+- Python 3.12 recommended;
+- Python solver dependencies such as `rawpy`, `tetra3`/`cedar-solve`, `numpy`,
+  `scipy`, and `Pillow`;
+- a RAW file and a render JPEG/PNG with identical geometry.
+
+If your Python environment is in `py312`, pass `--python-bin py312/bin/python` to
+the workflow script.
+
+## Quick Start
+
+Use the integrated workflow script:
+
+```bash
+scripts/constellation_gpui.sh \
+  --raw /path/to/input.ARW \
+  --image /path/to/render.jpg \
+  --output-dir /tmp/constellation-gpui-run \
+  --focal-length-mm 21 \
+  --python-bin py312/bin/python \
+  --enable-tps
+```
+
+The script runs:
+
+1. Python solver -> `annotation.json`;
+2. Rust renderer -> initial `composite.png` and `overlay.png`;
+3. GPUI app -> interactive preview and export.
+
+Outputs:
+
+```text
+/tmp/constellation-gpui-run/annotation.json
+/tmp/constellation-gpui-run/composite.png
+/tmp/constellation-gpui-run/overlay.png
+/tmp/constellation-gpui-run/gpui-composite.png  # written by GPUI Export
+/tmp/constellation-gpui-run/gpui-overlay.png    # written by GPUI Export
+/tmp/constellation-gpui-run/gpui-style.json     # written by GPUI Export
+```
+
+For command options:
+
+```bash
+scripts/constellation_gpui.sh --help
+```
+
+## Geometry Rules
+
+The RAW and render JPEG/PNG must have identical geometry. Do not crop, resize,
+rotate, apply perspective correction, apply lens correction, or otherwise warp the
+render image unless a later transform pipeline records that change.
+
+Source RAW/JPEG files are never modified. All generated files are written to
+`--output-dir`.
+
+## GPUI App
+
+To open an existing solved annotation:
+
+```bash
+cargo run -p app_gpui -- \
+  --image /path/to/render.jpg \
+  --annotation /tmp/constellation-gpui-run/annotation.json \
+  --output-dir /tmp/constellation-gpui-run
+```
+
+The app supports:
+
+- image preview with constellation overlay;
+- layer toggles for lines, detected stars, catalog stars, matches, and residuals;
+- line width, opacity, and white/warm/cyan color presets;
+- composite, overlay, and style export;
+- diagnostics panel;
+- Advanced Match Inspector for debugging only.
+
+The Advanced Match Inspector does not refit TPS. If you toggle match usage and
+save, stale TPS output is disabled in `annotation.json`.
+
+## Common Failures
+
+- `image dimensions do not match annotation`: RAW/render geometry assumptions were
+  violated or the wrong render image was opened.
+- `solver_pipeline: ... focal length ...`: pass `--focal-length-mm`; automatic
+  focal-length fallback is intentionally conservative.
+- `image does not exist`: check the explicit `--image` path or the path recorded
+  in `annotation.json`.
+- GPUI does not open: check that you are running from a desktop session with the
+  required Linux graphics stack available.
+
+## Developer Notes
 
 The repository still contains the original Python prototype at the root. New
-development happens through the `python/solver_pipeline` package and Rust workspace
+development happens through `python/solver_pipeline` and the Rust workspace
 crates.
 
-## Repository Layout
+### Repository Layout
 
 ```text
 crates/
-  annotation_schema/   # future serde types for annotation.json
-  geometry_core/       # future pure Rust geometry kernels
-  render_core/         # future headless renderer
+  annotation_schema/   # serde types for annotation.json
+  app_gpui/            # native preview app
+  geometry_core/       # pure Rust geometry kernels
+  render_cli/          # headless render CLI
+  render_core/         # headless renderer
 python/
-  solver_pipeline/     # Python solver pipeline and annotation JSON helpers
-examples/
-  fixtures/            # future small reproducible fixtures
+  solver_pipeline/     # Python solver pipeline
+examples/fixtures/     # small reproducible fixtures
 example/               # existing sample RAW/JPEG files
 data/                  # existing catalog and constellation-line data
 ```
 
-## V1 Assumptions
+### Separate Solver CLI
 
-The first version assumes the RAW and render JPEG/PNG have identical geometry. Do
-not crop, resize, rotate, apply perspective correction, or apply lens correction to
-the render image unless a later transform pipeline explicitly records that change.
-
-The Python solver must not mutate source RAW or edited JPEG files. Masks and rendered
-outputs are separate artifacts.
-
-## Solver CLI
-
-M2 adds a JSON-only solver path:
+The integrated script is preferred for users, but the Python solver can still be
+run directly:
 
 ```bash
 PYTHONPATH=python python -m solver_pipeline solve \
@@ -50,14 +147,7 @@ PYTHONPATH=python python -m solver_pipeline solve \
   --output /tmp/constellation-lines-annotation.json
 ```
 
-The CLI writes `annotation.json`; it does not draw into the JPEG or create a final
-composite image.
-
-`--focal-length-mm` is the recommended M2 smoke-test path. If it is omitted, the
-pipeline does not guess a focal length when matched-star data is insufficient.
-
-`--k` defaults to `1.0` in the M2 CLI to match the current prototype invocation
-pattern. That default is not a calibrated value for every lens.
+The CLI writes `annotation.json`; it does not draw into the JPEG.
 
 Pixel size precedence is:
 
@@ -67,22 +157,9 @@ Pixel size precedence is:
 
 M2 does not use EXIF lens databases or camera databases for pixel size.
 
-## End-to-End CLI Workflow
+### Separate Render CLI
 
-The current CLI vertical slice solves a RAW/render-image pair, then renders both a
-finished composite PNG and a transparent overlay PNG.
-
-```bash
-PYTHONPATH=python python -m solver_pipeline solve \
-  example/022A7236.CR3 \
-  example/022A7236.jpg \
-  --focal-length-mm 20.5 \
-  --k 1 \
-  --output /tmp/constellation-lines-smoke/annotation.json
-```
-
-The annotation records `image.render_image_path`, so the renderer can infer the
-input image when the path still exists:
+The Rust renderer can also be run directly:
 
 ```bash
 cargo run -p render_cli -- render \
@@ -94,17 +171,6 @@ cargo run -p render_cli -- render \
 ```
 
 Pass `--image <path>` to override the image recorded in the annotation.
-
-For the committed real sample, the recommended starting style is:
-
-```text
-line_width_px = 2.0
-line_opacity = 0.8
-line_rgb = white
-```
-
-For inspection, `--line-width-px 3.0 --line-opacity 0.9` can make the first render
-easier to see.
 
 The smoke script runs the same workflow and writes `annotation.json`,
 `composite.png`, and `overlay.png`:
@@ -124,55 +190,6 @@ LINE_WIDTH_PX=2.0 \
 LINE_OPACITY=0.8 \
 scripts/smoke_real_sample.sh
 ```
-
-## GPUI Preview App
-
-The native GPUI app opens an existing render image and `annotation.json` for
-interactive preview, layer toggles, basic style tuning, diagnostics, and export.
-
-```bash
-cargo run -p app_gpui -- \
-  --image /tmp/constellation-lines-smoke/render.jpg \
-  --annotation /tmp/constellation-lines-smoke/annotation.json \
-  --output-dir /tmp/constellation-lines-gpui-export
-```
-
-If `--image` is omitted, the app uses `annotation.image.render_image_path` with
-the same path rules as `render_cli`. If `--output-dir` is omitted, exports are
-written beside the annotation.
-
-The app writes deterministic output files:
-
-```text
-gpui-composite.png
-gpui-overlay.png
-gpui-style.json
-```
-
-Current style controls are intentionally small: line width, opacity, and white /
-warm / cyan color presets. The Advanced Match Inspector is a diagnostic escape
-hatch. It does not refit TPS; saving after toggling match usage disables stale TPS
-metadata in the annotation.
-
-## Geometry Constraints
-
-The RAW and render JPEG/PNG must have identical geometry for the current workflow.
-Do not crop, resize, rotate, apply perspective correction, or apply lens correction
-between the RAW solve input and render image. All rendered constellation points are
-stored in render-image top-left pixel coordinates.
-
-## Common Failures
-
-- `annotation image.render_image_path is missing; pass --image <path>`: the
-  annotation does not record a render image path. Re-run with `--image`.
-- `image does not exist: ...`: the explicit or inferred render image path cannot be
-  found.
-- `image dimensions do not match annotation: expected WxH, got WxH`: the render
-  image geometry differs from the annotation.
-- `invalid --line-opacity...`: opacity must be finite and in `0.0..=1.0`.
-- `invalid --line-width-px...`: line width must be finite and greater than zero.
-- Solver focal-length failures: pass `--focal-length-mm`; automatic fallback does
-  not guess a calibration value when matched-star data is insufficient.
 
 ## Bootstrap Verification
 
