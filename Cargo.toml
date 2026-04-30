@@ -2,6 +2,7 @@
 members = [
     "crates/annotation_schema",
     "crates/geometry_core",
+    "crates/render_cli",
     "crates/render_core",
 ]
 resolver = "2"

@@ -197,22 +197,36 @@ Verification notes:
 
 ### M5: Rust Headless Renderer
 
-- [ ] Create a Rust crate for annotation schema types.
-- [ ] Create a Rust crate for headless rendering.
-- [ ] Load edited JPEG/PNG images.
-- [ ] Load `annotation.json`.
-- [ ] Render constellation polylines with anti-aliasing.
+- [x] Reuse the Rust annotation schema crate.
+- [x] Implement the headless rendering crate.
+- [x] Load edited JPEG/PNG images through `render_cli`.
+- [x] Load `annotation.json`.
+- [x] Render constellation polylines with anti-aliasing through `tiny-skia`.
 - [ ] Render star dots and optional labels.
-- [ ] Support style configuration: line width, opacity, color, glow, label size, label visibility, star dot size.
-- [ ] Export a composite image.
-- [ ] Export an optional transparent overlay.
-- [ ] Preserve or document color-profile and metadata behavior.
+- [x] Support minimal runtime style configuration: line width and opacity.
+- [x] Export a composite image.
+- [ ] Export an optional transparent overlay file from the CLI.
+- [x] Document current color-profile and metadata behavior as not preserved in M5.
 
 Verification:
 
-- [ ] `cargo test --workspace` passes.
-- [ ] A CLI command can render a fixture annotation onto a fixture image.
-- [ ] Composite and overlay outputs are generated deterministically enough for smoke tests.
+- [x] `cargo test --workspace` passes.
+- [x] A CLI command can render a fixture annotation onto a fixture image.
+- [x] Composite and overlay outputs are generated deterministically enough for smoke tests.
+
+Verification notes:
+
+- M5 completion level: constellation-line overlay and composite rendering complete. Stars, labels, mask-aware composition, transparent overlay file export, glow, and style polish remain later milestones.
+- `render_core` exposes `render_overlay()` and `render_composite()`.
+- `render_core` uses `tiny-skia` for stroked anti-aliased line rendering and returns `image::RgbaImage`.
+- `render_cli` supports `render --image --annotation --output --line-width-px --line-opacity`.
+- M5 does not preserve ICC/color-profile or source image metadata when writing PNG output.
+- `cargo fmt --all -- --check` passes.
+- `cargo clippy --workspace --all-targets -- -D warnings` passes.
+- `cargo test --workspace` passes.
+- `PYTHONPATH=python python -m pytest python` passes.
+- Manual RAW/JPEG smoke writes `/tmp/constellation-lines-annotation-m5.json` and `/tmp/constellation-lines-composite-m5.png`.
+- Smoke composite opens as RGBA PNG with dimensions `6000 x 4000`; line segments were visually confirmed in the output image.
 
 ### M6: Mask-Aware Overlay Composition
 
