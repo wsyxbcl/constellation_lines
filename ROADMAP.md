@@ -294,21 +294,33 @@ Verification notes:
 
 ### M8: Minimal GPUI Viewer And Debug Shell
 
-- [ ] Create a minimal GPUI app.
-- [ ] Open a render image.
-- [ ] Open `annotation.json`.
-- [ ] Display the image with overlay preview.
-- [ ] Add layer toggles for constellation lines, detected stars, catalog stars, matches, and residual vectors.
-- [ ] Add basic pan and zoom.
-- [ ] Add export actions for composite and overlay.
-- [ ] Keep the renderer reusable outside GPUI.
-- [ ] Surface solver/render diagnostics in a compact panel.
+- [x] Create a minimal GPUI app.
+- [x] Open a render image.
+- [x] Open `annotation.json`.
+- [x] Display the image with overlay preview.
+- [x] Add layer toggles for constellation lines, detected stars, catalog stars, matches, and residual vectors.
+- [x] Add basic pan and zoom.
+- [x] Add export actions for composite and overlay.
+- [x] Keep the renderer reusable outside GPUI.
+- [x] Surface solver/render diagnostics in a compact panel.
 
 Verification:
 
-- [ ] The app opens a fixture image and annotation.
-- [ ] Layer toggles update the preview.
-- [ ] Exported files match the headless renderer's expected behavior.
+- [x] The app opens a real sample image and annotation.
+- [x] Layer toggles update the preview.
+- [x] Exported files match the headless renderer's expected behavior.
+
+Verification notes:
+
+- `cargo build -p app_gpui` passes.
+- `cargo fmt --all -- --check` passes.
+- `cargo clippy --workspace --all-targets -- -D warnings` passes.
+- `cargo test -p app_gpui` passes with 6 unit tests covering argument parsing, image inference, diagnostics summary, export paths, preview/export rendering, and match-only debug rendering.
+- `cargo test --workspace` passes.
+- `PYTHONPATH=python python -m pytest python` passes.
+- `timeout 30s cargo run -p app_gpui -- --image /tmp/constellation-lines-dsc03748/render.jpg --annotation /tmp/constellation-lines-dsc03748/tps-after-quality/annotation.json` enters the GPUI event loop and is terminated by `timeout`.
+- The real-sample launch writes `/tmp/constellation-lines-dsc03748/tps-after-quality/gpui-preview.png`, an `RGBA` PNG at `7968 x 5320`.
+- M8 keeps editing, mask support, style controls, solver launch, and match disabling for later milestones.
 
 ### M9: Interactive Match Diagnostics
 

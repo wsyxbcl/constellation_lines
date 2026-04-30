@@ -20,6 +20,7 @@ solver from the GUI remain later milestones.
   - constellation lines;
   - detected matched stars;
   - projected catalog stars;
+  - matched-star links;
   - residual vectors.
 - Add basic pan and zoom.
 - Show a compact diagnostics panel:
@@ -110,6 +111,7 @@ Layer controls should be checkboxes/toggles:
 - Lines;
 - Detected;
 - Catalog;
+- Matches;
 - Residuals.
 
 Debug colors for M8:
@@ -117,6 +119,8 @@ Debug colors for M8:
 - constellation lines: renderer default white;
 - detected stars: small green circles;
 - projected catalog stars: small amber crosses or circles;
+- matched-star links: blue lines from projected catalog position to detected
+  position;
 - residual vectors: red lines from projected catalog position to detected position.
 
 These debug colors are viewer-only defaults and do not define the long-term style
@@ -181,8 +185,8 @@ Manual verification is required for the native app:
 
 - open the real sample image and annotation;
 - verify pan/zoom works;
-- verify layer toggles hide/show lines, detected stars, catalog stars, and
-  residual vectors;
+- verify layer toggles hide/show lines, detected stars, catalog stars, matches,
+  and residual vectors;
 - verify diagnostics values match the JSON;
 - verify composite and overlay export files are written and open as PNGs.
 
@@ -190,7 +194,7 @@ Manual verification is required for the native app:
 
 - `cargo run -p app_gpui -- --image ... --annotation ...` opens a native window.
 - The image and constellation-line overlay are visible.
-- Detected stars, catalog stars, and residual vectors can be toggled.
+- Detected stars, catalog stars, matches, and residual vectors can be toggled.
 - Diagnostics panel displays matched count and RMS/max residual values.
 - Export writes composite and overlay PNGs through `render_core`.
 - `cargo test --workspace` passes.
