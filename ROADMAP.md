@@ -228,7 +228,38 @@ Verification notes:
 - Manual RAW/JPEG smoke writes `/tmp/constellation-lines-annotation-m5.json` and `/tmp/constellation-lines-composite-m5.png`.
 - Smoke composite opens as RGBA PNG with dimensions `6000 x 4000`; line segments were visually confirmed in the output image.
 
-### M6: Render-Coordinate Star Matching And Calibration Debug
+### M6: Usable CLI Workflow And Overlay Export
+
+- [x] Document the end-to-end README workflow: solve -> render composite -> render overlay.
+- [x] Allow `render_cli` to infer `--image` from `annotation.image.render_image_path`.
+- [x] Add `--overlay-output` for transparent overlay export.
+- [x] Validate `--line-opacity` and `--line-width-px`.
+- [x] Add `scripts/smoke_real_sample.sh`.
+- [x] Document geometry constraints and common failures.
+- [x] Record recommended style parameters for real samples.
+
+Verification:
+
+- [x] Real sample can be solved and rendered by following README only.
+- [x] Smoke script writes `annotation.json`, `composite.png`, and `overlay.png`.
+- [x] `render_cli` works with `--annotation` + `--output` when `render_image_path` exists.
+- [x] Overlay PNG can be opened in external editors.
+- [x] Failure messages are clear for missing image, dimension mismatch, and invalid style args.
+
+Verification notes:
+
+- `bash -n scripts/smoke_real_sample.sh` passes.
+- `cargo fmt --all -- --check` passes.
+- `cargo clippy --workspace --all-targets -- -D warnings` passes.
+- `cargo test --workspace` passes.
+- `PYTHONPATH=python python -m pytest python` passes.
+- `PYTHON_BIN=py312/bin/python OUTPUT_DIR=/tmp/constellation-lines-smoke-m6 scripts/smoke_real_sample.sh` writes `annotation.json`, `composite.png`, and `overlay.png`.
+- M6 smoke render uses inferred `annotation.image.render_image_path`; no explicit `--image` is passed to `render_cli`.
+- Smoke output images open at `6000 x 4000`; overlay opens as `RGBA` PNG with non-transparent pixels.
+- Invalid style smoke command reports `render_cli: invalid --line-opacity: expected finite value in 0.0..=1.0, got 1.5`.
+- Unit tests cover missing image and dimension-mismatch error messages.
+
+### M7: Render-Coordinate Star Matching And Calibration Debug
 
 - [ ] Map detected/matched stars into render-image pixel coordinates when the RAW/JPEG geometry assumption allows it.
 - [ ] Populate `stars.detected`, `stars.catalog`, `stars.matches`, and `diagnostics.residual_vectors` with render-image coordinates.
@@ -245,7 +276,7 @@ Verification:
 - [ ] `rms_before_tps_px` and `rms_after_tps_px` are reported when TPS fits.
 - [ ] Real sample TPS correction is fitted from render-coordinate control points.
 
-### M7: Minimal GPUI Viewer And Debug Shell
+### M8: Minimal GPUI Viewer And Debug Shell
 
 - [ ] Create a minimal GPUI app.
 - [ ] Open a render image.
@@ -263,7 +294,7 @@ Verification:
 - [ ] Layer toggles update the preview.
 - [ ] Exported files match the headless renderer's expected behavior.
 
-### M8: Interactive Match Diagnostics
+### M9: Interactive Match Diagnostics
 
 - [ ] Display detected stars and catalog stars as separate layers.
 - [ ] Display matched star pairs.
@@ -278,7 +309,7 @@ Verification:
 - [ ] Re-export uses the updated control-point set.
 - [ ] Debug data remains inspectable after edits.
 
-### M9: Style and Export Polish
+### M10: Style and Export Polish
 
 - [ ] Add UI controls for line width, opacity, color, glow, star dot size, label size, and label visibility.
 - [ ] Add style presets.
@@ -292,7 +323,7 @@ Verification:
 - [ ] Composite export reflects the active style and mask.
 - [ ] Overlay export remains available.
 
-### M10: Profiling and Optional Rust Solver Kernels
+### M11: Profiling and Optional Rust Solver Kernels
 
 - [ ] Profile the Python solver on representative images.
 - [ ] Record timings for RAW loading, star detection, plate solving, optimization, TPS fitting, and JSON export.
@@ -307,7 +338,7 @@ Verification:
 - [ ] Rust acceleration is not added without a measurable target.
 - [ ] Golden tests protect solver behavior before replacing Python internals.
 
-### M11: Packaging and Documentation
+### M12: Packaging and Documentation
 
 - [ ] Document the required RAW/JPEG geometry rules.
 - [ ] Document the v1 workflow.

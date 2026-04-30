@@ -67,6 +67,84 @@ Pixel size precedence is:
 
 M2 does not use EXIF lens databases or camera databases for pixel size.
 
+## End-to-End CLI Workflow
+
+The current CLI vertical slice solves a RAW/render-image pair, then renders both a
+finished composite PNG and a transparent overlay PNG.
+
+```bash
+PYTHONPATH=python python -m solver_pipeline solve \
+  example/022A7236.CR3 \
+  example/022A7236.jpg \
+  --focal-length-mm 20.5 \
+  --k 1 \
+  --output /tmp/constellation-lines-smoke/annotation.json
+```
+
+The annotation records `image.render_image_path`, so the renderer can infer the
+input image when the path still exists:
+
+```bash
+cargo run -p render_cli -- render \
+  --annotation /tmp/constellation-lines-smoke/annotation.json \
+  --output /tmp/constellation-lines-smoke/composite.png \
+  --overlay-output /tmp/constellation-lines-smoke/overlay.png \
+  --line-width-px 2.0 \
+  --line-opacity 0.8
+```
+
+Pass `--image <path>` to override the image recorded in the annotation.
+
+For the committed real sample, the recommended starting style is:
+
+```text
+line_width_px = 2.0
+line_opacity = 0.8
+line_rgb = white
+```
+
+For inspection, `--line-width-px 3.0 --line-opacity 0.9` can make the first render
+easier to see.
+
+The smoke script runs the same workflow and writes `annotation.json`,
+`composite.png`, and `overlay.png`:
+
+```bash
+scripts/smoke_real_sample.sh
+```
+
+Override paths and style with environment variables:
+
+```bash
+RAW=example/022A7236.CR3 \
+IMAGE=example/022A7236.jpg \
+OUTPUT_DIR=/tmp/constellation-lines-smoke \
+FOCAL_LENGTH_MM=20.5 \
+LINE_WIDTH_PX=2.0 \
+LINE_OPACITY=0.8 \
+scripts/smoke_real_sample.sh
+```
+
+## Geometry Constraints
+
+The RAW and render JPEG/PNG must have identical geometry for the current workflow.
+Do not crop, resize, rotate, apply perspective correction, or apply lens correction
+between the RAW solve input and render image. All rendered constellation points are
+stored in render-image top-left pixel coordinates.
+
+## Common Failures
+
+- `annotation image.render_image_path is missing; pass --image <path>`: the
+  annotation does not record a render image path. Re-run with `--image`.
+- `image does not exist: ...`: the explicit or inferred render image path cannot be
+  found.
+- `image dimensions do not match annotation: expected WxH, got WxH`: the render
+  image geometry differs from the annotation.
+- `invalid --line-opacity...`: opacity must be finite and in `0.0..=1.0`.
+- `invalid --line-width-px...`: line width must be finite and greater than zero.
+- Solver focal-length failures: pass `--focal-length-mm`; automatic fallback does
+  not guess a calibration value when matched-star data is insufficient.
+
 ## Bootstrap Verification
 
 ```bash
