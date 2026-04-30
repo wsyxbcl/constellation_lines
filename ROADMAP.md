@@ -287,6 +287,10 @@ Verification notes:
 - Real smoke annotation contains 147 detected stars, 147 catalog stars, 147 matches, and 147 residual vectors.
 - Real smoke quality reports `rms_before_tps_px=2.7980878951052635` and `max_residual_px=5.554308331968826`.
 - Real smoke diagnostics record `centroid_order=yx`, solve crop origin `x=2516 y=1516`, raw image size `6032 x 4032`, render image size `6000 x 4000`, render scale `x=0.9946949602122016 y=0.9920634920634921`, and `tps: disabled`.
+- M7.1 fixes TPS quality wiring so fitted TPS writes `quality.rms_after_tps_px`.
+- Additional ARW smoke findings:
+  - `DSC03748.ARW` with 21.0 mm focal length has 105 matched stars, no-TPS `rms_before_tps_px=26.351420524760023`, TPS uses all 105 controls, and center/overall alignment is usable.
+  - `DSC06377.ARW` with 21.0 mm focal length has 118 matched stars, no-TPS `rms_before_tps_px=199.07287195259372`, TPS uses 33 of 118 controls after outlier rejection, and edge residuals remain visible.
 
 ### M8: Minimal GPUI Viewer And Debug Shell
 

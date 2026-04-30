@@ -5,6 +5,7 @@ from solver_pipeline.pipeline import (
     SolverOptions,
     append_tps_pipeline_diagnostics,
     lookup_tetra3_catalog_coordinates,
+    star_matching_quality,
 )
 
 
@@ -72,3 +73,19 @@ def test_tetra3_catalog_adapter_records_unknown_version():
         "star_matching: catalog_adapter "
         "source=tetra3.star_catalog_IDs+star_table tetra3_version=unknown"
     ) in messages
+
+
+def test_star_matching_quality_records_tps_after_rms_when_fitted():
+    star_matching = SimpleNamespace(
+        residual_sanity_passed=True,
+        rms_before_tps_px=26.0,
+        max_residual_px=40.0,
+    )
+    tps_correction = SimpleNamespace(rms_after_px=0.5)
+
+    quality = star_matching_quality(star_matching, tps_correction)
+
+    assert quality.status == "ok"
+    assert quality.rms_before_tps_px == 26.0
+    assert quality.rms_after_tps_px == 0.5
+    assert quality.max_residual_px == 40.0

@@ -242,7 +242,11 @@ def solve_to_annotation(options: SolverOptions) -> dict[str, Any]:
     sampled_lines = sample_constellation_lines(
         cons_lines, context, solver_messages, endpoint_warp=endpoint_warp
     )
-    quality = star_matching_quality(star_matching) if star_matching is not None else None
+    quality = (
+        star_matching_quality(star_matching, tps_correction)
+        if star_matching is not None
+        else None
+    )
     tps_control_points = (
         tps_correction.debug_control_points()
         if tps_correction is not None
@@ -339,10 +343,12 @@ def _build_star_matching_from_solution(
     return result
 
 
-def star_matching_quality(star_matching) -> Any:
+def star_matching_quality(star_matching, tps_correction: Any | None = None) -> Any:
     return QualityInfo(
         status="ok" if star_matching.residual_sanity_passed else "warning",
         rms_before_tps_px=star_matching.rms_before_tps_px,
-        rms_after_tps_px=None,
+        rms_after_tps_px=(
+            tps_correction.rms_after_px if tps_correction is not None else None
+        ),
         max_residual_px=star_matching.max_residual_px,
     )
