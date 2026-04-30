@@ -1,7 +1,7 @@
 use app_gpui::{
     export_outputs, match_summary, preview_path_for_annotation, render_preview_png,
     save_annotation_atomic, toggle_match_used_for_fit, DiagnosticsSummary, LayerState,
-    MatchSummary, ViewerArgs, ViewerError, ViewerProject,
+    MatchSummary, ViewerArgs, ViewerError, ViewerProject, ViewerStyle,
 };
 use gpui::{
     div, img, prelude::*, px, rgb, size, App, Application, Bounds, Context, SharedString,
@@ -15,6 +15,7 @@ struct ViewerApp {
     layers: LayerState,
     preview_path: PathBuf,
     preview_generation: u64,
+    style: ViewerStyle,
     selected_match_index: usize,
     zoom: f32,
     pan_x: f32,
@@ -28,12 +29,14 @@ impl ViewerApp {
         let preview_path =
             preview_path_for_annotation(&project.annotation_path, preview_generation);
         let layers = LayerState::default();
-        render_preview_png(&project, &layers, &preview_path)?;
+        let style = ViewerStyle::default();
+        render_preview_png(&project, &layers, style, &preview_path)?;
         Ok(Self {
             project,
             layers,
             preview_path,
             preview_generation,
+            style,
             selected_match_index: 0,
             zoom: 0.12,
             pan_x: 0.0,
@@ -98,12 +101,13 @@ impl ViewerApp {
     }
 
     fn export(&mut self, _: &gpui::ClickEvent, _: &mut Window, cx: &mut Context<Self>) {
-        match export_outputs(&self.project) {
+        match export_outputs(&self.project, self.style) {
             Ok(paths) => {
                 self.status = format!(
-                    "Exported {} and {}",
+                    "Exported {}, {}, and {}",
                     paths.composite.display(),
-                    paths.overlay.display()
+                    paths.overlay.display(),
+                    paths.style.display()
                 );
             }
             Err(error) => {
@@ -111,6 +115,41 @@ impl ViewerApp {
             }
         }
         cx.notify();
+    }
+
+    fn line_width_down(&mut self, _: &gpui::ClickEvent, _: &mut Window, cx: &mut Context<Self>) {
+        self.style = self.style.with_line_width_delta(-0.5);
+        self.refresh_preview(cx);
+    }
+
+    fn line_width_up(&mut self, _: &gpui::ClickEvent, _: &mut Window, cx: &mut Context<Self>) {
+        self.style = self.style.with_line_width_delta(0.5);
+        self.refresh_preview(cx);
+    }
+
+    fn opacity_down(&mut self, _: &gpui::ClickEvent, _: &mut Window, cx: &mut Context<Self>) {
+        self.style = self.style.with_line_opacity_delta(-0.05);
+        self.refresh_preview(cx);
+    }
+
+    fn opacity_up(&mut self, _: &gpui::ClickEvent, _: &mut Window, cx: &mut Context<Self>) {
+        self.style = self.style.with_line_opacity_delta(0.05);
+        self.refresh_preview(cx);
+    }
+
+    fn style_white(&mut self, _: &gpui::ClickEvent, _: &mut Window, cx: &mut Context<Self>) {
+        self.style = self.style.with_color([255, 255, 255]);
+        self.refresh_preview(cx);
+    }
+
+    fn style_warm(&mut self, _: &gpui::ClickEvent, _: &mut Window, cx: &mut Context<Self>) {
+        self.style = self.style.with_color([255, 216, 160]);
+        self.refresh_preview(cx);
+    }
+
+    fn style_cyan(&mut self, _: &gpui::ClickEvent, _: &mut Window, cx: &mut Context<Self>) {
+        self.style = self.style.with_color([92, 200, 255]);
+        self.refresh_preview(cx);
     }
 
     fn previous_match(&mut self, _: &gpui::ClickEvent, _: &mut Window, cx: &mut Context<Self>) {
@@ -184,7 +223,7 @@ impl ViewerApp {
         self.preview_generation += 1;
         self.preview_path =
             preview_path_for_annotation(&self.project.annotation_path, self.preview_generation);
-        render_preview_png(&self.project, &self.layers, &self.preview_path)
+        render_preview_png(&self.project, &self.layers, self.style, &self.preview_path)
     }
 }
 
@@ -293,6 +332,34 @@ impl Render for ViewerApp {
                                     .mt_4()
                                     .text_lg()
                                     .font_weight(gpui::FontWeight::BOLD)
+                                    .child("Style"),
+                            )
+                            .child(label(format!("width: {:.1}px", self.style.line_width_px)))
+                            .child(toolbar_button(
+                                "Width -",
+                                cx.listener(Self::line_width_down),
+                            ))
+                            .child(toolbar_button("Width +", cx.listener(Self::line_width_up)))
+                            .child(label(format!(
+                                "opacity: {:.0}%",
+                                self.style.line_opacity * 100.0
+                            )))
+                            .child(toolbar_button("Opacity -", cx.listener(Self::opacity_down)))
+                            .child(toolbar_button("Opacity +", cx.listener(Self::opacity_up)))
+                            .child(label(format!(
+                                "color: #{:02x}{:02x}{:02x}",
+                                self.style.line_rgb[0],
+                                self.style.line_rgb[1],
+                                self.style.line_rgb[2]
+                            )))
+                            .child(toolbar_button("White", cx.listener(Self::style_white)))
+                            .child(toolbar_button("Warm", cx.listener(Self::style_warm)))
+                            .child(toolbar_button("Cyan", cx.listener(Self::style_cyan)))
+                            .child(
+                                div()
+                                    .mt_4()
+                                    .text_lg()
+                                    .font_weight(gpui::FontWeight::BOLD)
                                     .child("Diagnostics"),
                             )
                             .child(label(format!(
@@ -318,6 +385,10 @@ impl Render for ViewerApp {
                             )))
                             .child(label(format!("TPS: {}", summary.tps_status)))
                             .child(label(format!("centroid order: {}", summary.centroid_order)))
+                            .child(label(format!(
+                                "export dir: {}",
+                                self.project.output_dir.display()
+                            )))
                             .child(
                                 div()
                                     .mt_4()

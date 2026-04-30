@@ -125,6 +125,35 @@ LINE_OPACITY=0.8 \
 scripts/smoke_real_sample.sh
 ```
 
+## GPUI Preview App
+
+The native GPUI app opens an existing render image and `annotation.json` for
+interactive preview, layer toggles, basic style tuning, diagnostics, and export.
+
+```bash
+cargo run -p app_gpui -- \
+  --image /tmp/constellation-lines-smoke/render.jpg \
+  --annotation /tmp/constellation-lines-smoke/annotation.json \
+  --output-dir /tmp/constellation-lines-gpui-export
+```
+
+If `--image` is omitted, the app uses `annotation.image.render_image_path` with
+the same path rules as `render_cli`. If `--output-dir` is omitted, exports are
+written beside the annotation.
+
+The app writes deterministic output files:
+
+```text
+gpui-composite.png
+gpui-overlay.png
+gpui-style.json
+```
+
+Current style controls are intentionally small: line width, opacity, and white /
+warm / cyan color presets. The Advanced Match Inspector is a diagnostic escape
+hatch. It does not refit TPS; saving after toggling match usage disables stale TPS
+metadata in the annotation.
+
 ## Geometry Constraints
 
 The RAW and render JPEG/PNG must have identical geometry for the current workflow.

@@ -1,6 +1,7 @@
 use annotation_schema::{AnnotationDocument, PointPx};
 use image::{DynamicImage, GenericImageView, Rgba, RgbaImage};
-use render_core::{render_composite, render_overlay, RenderOptions};
+use render_core::{render_composite, render_overlay};
+pub use render_core::{RenderOptions, RenderStyle};
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -41,23 +42,27 @@ pub enum ViewerError {
 pub struct ViewerArgs {
     pub image_path: Option<PathBuf>,
     pub annotation_path: PathBuf,
+    pub output_dir: Option<PathBuf>,
 }
 
 impl ViewerArgs {
     pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Self, ViewerError> {
         let mut image_path = None;
         let mut annotation_path = None;
+        let mut output_dir = None;
         let mut args = args.into_iter();
         while let Some(arg) = args.next() {
             match arg.as_str() {
                 "--image" => image_path = args.next().map(PathBuf::from),
                 "--annotation" => annotation_path = args.next().map(PathBuf::from),
+                "--output-dir" => output_dir = args.next().map(PathBuf::from),
                 _ => return Err(ViewerError::Usage),
             }
         }
         Ok(Self {
             image_path,
             annotation_path: annotation_path.ok_or(ViewerError::Usage)?,
+            output_dir,
         })
     }
 }
@@ -119,6 +124,7 @@ impl DiagnosticsSummary {
 pub struct ViewerProject {
     pub image_path: PathBuf,
     pub annotation_path: PathBuf,
+    pub output_dir: PathBuf,
     pub image: DynamicImage,
     pub annotation: AnnotationDocument,
     pub summary: DiagnosticsSummary,
@@ -128,6 +134,55 @@ pub struct ViewerProject {
 pub struct ExportPaths {
     pub composite: PathBuf,
     pub overlay: PathBuf,
+    pub style: PathBuf,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ViewerStyle {
+    pub line_rgb: [u8; 3],
+    pub line_opacity: f32,
+    pub line_width_px: f32,
+}
+
+impl Default for ViewerStyle {
+    fn default() -> Self {
+        let style = RenderStyle::default();
+        Self {
+            line_rgb: style.line_rgb,
+            line_opacity: style.line_opacity,
+            line_width_px: style.line_width_px,
+        }
+    }
+}
+
+impl ViewerStyle {
+    pub fn to_render_options(self) -> RenderOptions {
+        RenderOptions {
+            style: RenderStyle {
+                line_rgb: self.line_rgb,
+                line_opacity: self.line_opacity,
+                line_width_px: self.line_width_px,
+            },
+        }
+    }
+
+    pub fn with_line_width_delta(self, delta: f32) -> Self {
+        Self {
+            line_width_px: (self.line_width_px + delta).clamp(0.5, 8.0),
+            ..self
+        }
+    }
+
+    pub fn with_line_opacity_delta(self, delta: f32) -> Self {
+        Self {
+            line_opacity: (self.line_opacity + delta).clamp(0.05, 1.0),
+            ..self
+        }
+    }
+
+    pub fn with_color(self, line_rgb: [u8; 3]) -> Self {
+        Self { line_rgb, ..self }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -171,21 +226,28 @@ pub fn load_project(args: ViewerArgs) -> Result<ViewerProject, ViewerError> {
             actual_height,
         });
     }
+    let output_dir = args.output_dir.clone().unwrap_or_else(|| {
+        args.annotation_path
+            .parent()
+            .unwrap_or(Path::new("."))
+            .to_path_buf()
+    });
     let summary = DiagnosticsSummary::from_annotation(&annotation);
     Ok(ViewerProject {
         image_path,
         annotation_path: args.annotation_path,
+        output_dir,
         image,
         annotation,
         summary,
     })
 }
 
-pub fn default_export_paths(annotation_path: &Path) -> ExportPaths {
-    let dir = annotation_path.parent().unwrap_or(Path::new("."));
+pub fn default_export_paths(output_dir: &Path) -> ExportPaths {
     ExportPaths {
-        composite: dir.join("gpui-composite.png"),
-        overlay: dir.join("gpui-overlay.png"),
+        composite: output_dir.join("gpui-composite.png"),
+        overlay: output_dir.join("gpui-overlay.png"),
+        style: output_dir.join("gpui-style.json"),
     }
 }
 
@@ -290,9 +352,13 @@ pub fn save_annotation_atomic(project: &ViewerProject) -> Result<(), ViewerError
     Ok(())
 }
 
-pub fn export_outputs(project: &ViewerProject) -> Result<ExportPaths, ViewerError> {
-    let paths = default_export_paths(&project.annotation_path);
-    let options = RenderOptions::default();
+pub fn export_outputs(
+    project: &ViewerProject,
+    style: ViewerStyle,
+) -> Result<ExportPaths, ViewerError> {
+    fs::create_dir_all(&project.output_dir)?;
+    let paths = default_export_paths(&project.output_dir);
+    let options = style.to_render_options();
     let composite = render_composite(&project.image, &project.annotation, &options)?;
     let overlay = render_overlay(
         project.annotation.image.width_px,
@@ -302,15 +368,35 @@ pub fn export_outputs(project: &ViewerProject) -> Result<ExportPaths, ViewerErro
     )?;
     composite.save(&paths.composite)?;
     overlay.save(&paths.overlay)?;
+    save_style_atomic(&paths.style, style)?;
     Ok(paths)
+}
+
+pub fn save_style_atomic(path: &Path, style: ViewerStyle) -> Result<(), ViewerError> {
+    let dir = path.parent().unwrap_or(Path::new("."));
+    fs::create_dir_all(dir)?;
+    let file_name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("gpui-style.json");
+    let temp_path = dir.join(format!(".{file_name}.tmp.{}", std::process::id()));
+    let json = serde_json::json!({
+        "line_rgb": style.line_rgb,
+        "line_opacity": rounded_style_value(style.line_opacity),
+        "line_width_px": rounded_style_value(style.line_width_px),
+    });
+    fs::write(&temp_path, serde_json::to_string_pretty(&json)?)?;
+    fs::rename(temp_path, path)?;
+    Ok(())
 }
 
 pub fn render_preview_png(
     project: &ViewerProject,
     layers: &LayerState,
+    style: ViewerStyle,
     output_path: &Path,
 ) -> Result<(), ViewerError> {
-    let options = RenderOptions::default();
+    let options = style.to_render_options();
     let mut image = if layers.lines {
         render_composite(&project.image, &project.annotation, &options)?
     } else {
@@ -415,6 +501,10 @@ fn rms(values: &[f64]) -> Option<f64> {
         return None;
     }
     Some((values.iter().map(|value| value * value).sum::<f64>() / values.len() as f64).sqrt())
+}
+
+fn rounded_style_value(value: f32) -> f64 {
+    ((value as f64) * 1000.0).round() / 1000.0
 }
 
 fn tps_status(annotation: &AnnotationDocument, messages: &[String]) -> String {
@@ -536,11 +626,14 @@ mod tests {
             "input.jpg".to_string(),
             "--annotation".to_string(),
             "annotation.json".to_string(),
+            "--output-dir".to_string(),
+            "out".to_string(),
         ])
         .unwrap();
 
         assert_eq!(args.image_path, Some(PathBuf::from("input.jpg")));
         assert_eq!(args.annotation_path, PathBuf::from("annotation.json"));
+        assert_eq!(args.output_dir, Some(PathBuf::from("out")));
     }
 
     #[test]
@@ -556,10 +649,12 @@ mod tests {
         let project = load_project(ViewerArgs {
             image_path: None,
             annotation_path,
+            output_dir: None,
         })
         .unwrap();
 
         assert_eq!(project.image_path, image_path);
+        assert_eq!(project.output_dir, temp_dir);
         assert_eq!(project.summary.image_size, (1000, 667));
         fs::remove_dir_all(temp_dir).unwrap();
     }
@@ -604,13 +699,14 @@ mod tests {
 
     #[test]
     fn export_paths_are_beside_annotation() {
-        let paths = default_export_paths(Path::new("/tmp/sample/annotation.json"));
+        let paths = default_export_paths(Path::new("/tmp/sample"));
 
         assert_eq!(
             paths.composite,
             PathBuf::from("/tmp/sample/gpui-composite.png")
         );
         assert_eq!(paths.overlay, PathBuf::from("/tmp/sample/gpui-overlay.png"));
+        assert_eq!(paths.style, PathBuf::from("/tmp/sample/gpui-style.json"));
     }
 
     #[test]
@@ -619,6 +715,18 @@ mod tests {
             preview_path_for_annotation(Path::new("/tmp/sample/annotation.json"), 7),
             PathBuf::from("/tmp/sample/gpui-preview-000007.png")
         );
+    }
+
+    #[test]
+    fn viewer_style_clamps_width_and_opacity() {
+        let style = ViewerStyle::default()
+            .with_line_width_delta(100.0)
+            .with_line_opacity_delta(-100.0)
+            .with_color([64, 220, 255]);
+
+        assert_eq!(style.line_width_px, 8.0);
+        assert_eq!(style.line_opacity, 0.05);
+        assert_eq!(style.line_rgb, [64, 220, 255]);
     }
 
     #[test]
@@ -634,11 +742,18 @@ mod tests {
         let project = load_project(ViewerArgs {
             image_path: Some(image_path),
             annotation_path: annotation_path.clone(),
+            output_dir: None,
         })
         .unwrap();
 
-        render_preview_png(&project, &LayerState::default(), &preview_path).unwrap();
-        let exports = export_outputs(&project).unwrap();
+        render_preview_png(
+            &project,
+            &LayerState::default(),
+            ViewerStyle::default(),
+            &preview_path,
+        )
+        .unwrap();
+        let exports = export_outputs(&project, ViewerStyle::default()).unwrap();
 
         assert_eq!(
             image::open(&preview_path).unwrap().dimensions(),
@@ -652,6 +767,9 @@ mod tests {
             image::open(&exports.overlay).unwrap().dimensions(),
             (1000, 667)
         );
+        let style_json: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&exports.style).unwrap()).unwrap();
+        assert_eq!(style_json["line_rgb"], serde_json::json!([255, 255, 255]));
         fs::remove_dir_all(temp_dir).unwrap();
     }
 
@@ -668,6 +786,7 @@ mod tests {
         let project = load_project(ViewerArgs {
             image_path: Some(image_path),
             annotation_path,
+            output_dir: None,
         })
         .unwrap();
 
@@ -678,10 +797,45 @@ mod tests {
             matches: true,
             residuals: false,
         };
-        render_preview_png(&project, &layers, &preview_path).unwrap();
+        render_preview_png(&project, &layers, ViewerStyle::default(), &preview_path).unwrap();
 
         let preview = image::open(&preview_path).unwrap().to_rgba8();
         assert!(preview.pixels().any(|pixel| pixel.0 != [0, 0, 0, 255]));
+        fs::remove_dir_all(temp_dir).unwrap();
+    }
+
+    #[test]
+    fn export_outputs_honors_custom_output_dir() {
+        let temp_dir = temp_test_dir();
+        let output_dir = temp_dir.join("exports");
+        let image_path = temp_dir.join("input.png");
+        let annotation_path = temp_dir.join("annotation.json");
+        RgbaImage::from_pixel(1000, 667, Rgba([0, 0, 0, 255]))
+            .save(&image_path)
+            .unwrap();
+        fs::write(&annotation_path, MINIMAL_FIXTURE).unwrap();
+        let project = load_project(ViewerArgs {
+            image_path: Some(image_path),
+            annotation_path,
+            output_dir: Some(output_dir.clone()),
+        })
+        .unwrap();
+
+        let exports = export_outputs(
+            &project,
+            ViewerStyle::default()
+                .with_line_width_delta(1.0)
+                .with_line_opacity_delta(0.1),
+        )
+        .unwrap();
+
+        assert_eq!(exports.composite, output_dir.join("gpui-composite.png"));
+        assert_eq!(exports.overlay, output_dir.join("gpui-overlay.png"));
+        assert_eq!(exports.style, output_dir.join("gpui-style.json"));
+        let style_json: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(exports.style).unwrap()).unwrap();
+        assert_eq!(style_json["line_width_px"], serde_json::json!(3.0));
+        assert_eq!(style_json["line_opacity"], serde_json::json!(0.9));
         fs::remove_dir_all(temp_dir).unwrap();
     }
 
@@ -776,6 +930,7 @@ mod tests {
         let mut project = load_project(ViewerArgs {
             image_path: Some(image_path),
             annotation_path: annotation_path.clone(),
+            output_dir: None,
         })
         .unwrap();
         toggle_match_used_for_fit(&mut project.annotation, 0).unwrap();

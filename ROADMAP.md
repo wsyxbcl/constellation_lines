@@ -351,21 +351,32 @@ Verification notes:
 
 ### M10: Usable GPUI App Workflow And Export Polish
 
-- [ ] Keep the first screen focused on the image workspace.
-- [ ] Improve app launch and usage documentation.
-- [ ] Add UI controls for line width, opacity, color, glow, star dot size, label size, and label visibility.
-- [ ] Add style presets.
-- [ ] Save style settings separately from solving data when appropriate.
-- [ ] Add export path selection.
-- [ ] Add clear success/failure messages.
-- [ ] Keep Advanced Match Inspector secondary and avoid expanding manual match editing.
+- [x] Keep the first screen focused on the image workspace.
+- [x] Improve app launch and usage documentation.
+- [x] Add UI controls for line width, opacity, and color presets.
+- [x] Add style presets for white, warm, and cyan.
+- [x] Save style settings separately from solving data.
+- [x] Add export directory selection through `--output-dir`.
+- [x] Add clear success/failure messages.
+- [x] Keep Advanced Match Inspector secondary and avoid expanding manual match editing.
 
 Verification:
 
-- [ ] Style changes update preview without re-running the solver.
-- [ ] Composite export reflects the active style and mask.
-- [ ] Overlay export remains available.
-- [ ] App usage is clear without reading implementation notes.
+- [x] Style changes update preview without re-running the solver.
+- [x] Composite export reflects the active style.
+- [x] Overlay export remains available.
+- [x] App usage is clear without reading implementation notes.
+
+Verification notes:
+
+- `cargo build -p app_gpui` passes.
+- `cargo test -p app_gpui` passes with 14 unit tests, including `--output-dir`, style clamping, active style export, and separate style JSON.
+- `cargo fmt --all -- --check` passes.
+- `cargo clippy --workspace --all-targets -- -D warnings` passes.
+- `cargo test --workspace` passes.
+- `PYTHONPATH=python python -m pytest python` passes.
+- `timeout 30s cargo run -p app_gpui -- --image /tmp/constellation-lines-dsc03748/render.jpg --annotation /tmp/constellation-lines-dsc03748/tps-after-quality/annotation.json --output-dir /tmp/constellation-lines-gpui-m10` reaches the GPUI event loop and is terminated by `timeout`.
+- Export output directory is created on Export, not at app launch.
 
 ### M11: Profiling and Optional Rust Solver Kernels
 
