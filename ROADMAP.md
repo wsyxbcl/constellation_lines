@@ -228,31 +228,34 @@ Verification notes:
 - Manual RAW/JPEG smoke writes `/tmp/constellation-lines-annotation-m5.json` and `/tmp/constellation-lines-composite-m5.png`.
 - Smoke composite opens as RGBA PNG with dimensions `6000 x 4000`; line segments were visually confirmed in the output image.
 
-### M6: Mask-Aware Overlay Composition
+### M6: Render-Coordinate Star Matching And Calibration Debug
 
-- [ ] Define sky/overlay mask semantics: white shows overlay, black hides overlay.
-- [ ] Load optional mask image.
-- [ ] Apply mask alpha during overlay composition.
-- [ ] Add configurable feathering.
-- [ ] Add mask inversion for troubleshooting.
-- [ ] Add tests for alpha composition behavior.
+- [ ] Map detected/matched stars into render-image pixel coordinates when the RAW/JPEG geometry assumption allows it.
+- [ ] Populate `stars.detected`, `stars.catalog`, `stars.matches`, and `diagnostics.residual_vectors` with render-image coordinates.
+- [ ] Compute global-projection residual metrics from real matched stars.
+- [ ] Fit TPS from real render-coordinate control points when enough valid controls exist.
+- [ ] Apply real TPS correction to constellation endpoints before final line shortening.
+- [ ] Add diagnostics that distinguish solver crop coordinates, RAW coordinates, and render-image coordinates.
+- [ ] Add debug output or CLI inspection for matched-star residuals.
 
 Verification:
 
-- [ ] Overlay is hidden in black mask regions.
-- [ ] Overlay is visible in white mask regions.
-- [ ] Feathering changes only mask edges and does not mutate source images.
+- [ ] Real sample annotation contains matched stars in render-image pixel coordinates.
+- [ ] Residual vectors are visible and inspectable in `annotation.json`.
+- [ ] `rms_before_tps_px` and `rms_after_tps_px` are reported when TPS fits.
+- [ ] Real sample TPS correction is fitted from render-coordinate control points.
 
-### M7: Minimal GPUI Viewer
+### M7: Minimal GPUI Viewer And Debug Shell
 
 - [ ] Create a minimal GPUI app.
 - [ ] Open a render image.
 - [ ] Open `annotation.json`.
 - [ ] Display the image with overlay preview.
-- [ ] Add layer toggles for constellation lines, stars, labels, residual vectors, and mask.
+- [ ] Add layer toggles for constellation lines, detected stars, catalog stars, matches, and residual vectors.
 - [ ] Add basic pan and zoom.
 - [ ] Add export actions for composite and overlay.
 - [ ] Keep the renderer reusable outside GPUI.
+- [ ] Surface solver/render diagnostics in a compact panel.
 
 Verification:
 
@@ -260,22 +263,7 @@ Verification:
 - [ ] Layer toggles update the preview.
 - [ ] Exported files match the headless renderer's expected behavior.
 
-### M8: Mask Editing in GPUI
-
-- [ ] Add polygon sky selection.
-- [ ] Add brush add/erase tools.
-- [ ] Add mask opacity preview.
-- [ ] Add feather radius control.
-- [ ] Save and reload `sky_mask.png`.
-- [ ] Keep mask editing non-destructive.
-
-Verification:
-
-- [ ] A user can create a sky mask from scratch.
-- [ ] Saved masks reload and produce the same overlay visibility.
-- [ ] Source JPEG remains unchanged.
-
-### M9: Interactive Match Diagnostics
+### M8: Interactive Match Diagnostics
 
 - [ ] Display detected stars and catalog stars as separate layers.
 - [ ] Display matched star pairs.
@@ -290,7 +278,7 @@ Verification:
 - [ ] Re-export uses the updated control-point set.
 - [ ] Debug data remains inspectable after edits.
 
-### M10: Style and Export Polish
+### M9: Style and Export Polish
 
 - [ ] Add UI controls for line width, opacity, color, glow, star dot size, label size, and label visibility.
 - [ ] Add style presets.
@@ -304,7 +292,7 @@ Verification:
 - [ ] Composite export reflects the active style and mask.
 - [ ] Overlay export remains available.
 
-### M11: Profiling and Optional Rust Solver Kernels
+### M10: Profiling and Optional Rust Solver Kernels
 
 - [ ] Profile the Python solver on representative images.
 - [ ] Record timings for RAW loading, star detection, plate solving, optimization, TPS fitting, and JSON export.
@@ -319,7 +307,7 @@ Verification:
 - [ ] Rust acceleration is not added without a measurable target.
 - [ ] Golden tests protect solver behavior before replacing Python internals.
 
-### M12: Packaging and Documentation
+### M11: Packaging and Documentation
 
 - [ ] Document the required RAW/JPEG geometry rules.
 - [ ] Document the v1 workflow.
@@ -357,6 +345,8 @@ Verification:
 - Add richer star catalog and constellation-label options.
 - Add manual star-pair creation for difficult images.
 - Add horizon/foreground-aware label placement.
+- Add mask-aware overlay composition: white shows overlay, black hides overlay, with optional feathering and inversion.
+- Add mask editing in GPUI with polygon selection and brush add/erase tools.
 - Add SVG/PDF vector overlay export.
 - Add richer color-management support and ICC preservation controls.
 - Add GPU-accelerated preview if CPU rendering becomes too slow.
