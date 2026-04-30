@@ -213,19 +213,7 @@ pub fn load_project(args: ViewerArgs) -> Result<ViewerProject, ViewerError> {
     let annotation: AnnotationDocument = serde_json::from_str(&annotation_text)?;
     annotation.validate_basic()?;
     let image_path = resolve_image_path(&args, &annotation)?;
-    if !image_path.exists() {
-        return Err(ViewerError::ImageDoesNotExist(image_path));
-    }
-    let image = image::open(&image_path)?;
-    let (actual_width, actual_height) = image.dimensions();
-    if actual_width != annotation.image.width_px || actual_height != annotation.image.height_px {
-        return Err(ViewerError::DimensionMismatch {
-            expected_width: annotation.image.width_px,
-            expected_height: annotation.image.height_px,
-            actual_width,
-            actual_height,
-        });
-    }
+    let image = load_render_image_for_annotation(&image_path, &annotation)?;
     let output_dir = args.output_dir.clone().unwrap_or_else(|| {
         args.annotation_path
             .parent()
@@ -241,6 +229,36 @@ pub fn load_project(args: ViewerArgs) -> Result<ViewerProject, ViewerError> {
         annotation,
         summary,
     })
+}
+
+pub fn replace_project_image(
+    project: &mut ViewerProject,
+    image_path: PathBuf,
+) -> Result<(), ViewerError> {
+    let image = load_render_image_for_annotation(&image_path, &project.annotation)?;
+    project.image_path = image_path;
+    project.image = image;
+    Ok(())
+}
+
+pub fn load_render_image_for_annotation(
+    image_path: &Path,
+    annotation: &AnnotationDocument,
+) -> Result<DynamicImage, ViewerError> {
+    if !image_path.exists() {
+        return Err(ViewerError::ImageDoesNotExist(image_path.to_path_buf()));
+    }
+    let image = image::open(image_path)?;
+    let (actual_width, actual_height) = image.dimensions();
+    if actual_width != annotation.image.width_px || actual_height != annotation.image.height_px {
+        return Err(ViewerError::DimensionMismatch {
+            expected_width: annotation.image.width_px,
+            expected_height: annotation.image.height_px,
+            actual_width,
+            actual_height,
+        });
+    }
+    Ok(image)
 }
 
 pub fn default_export_paths(output_dir: &Path) -> ExportPaths {
@@ -656,6 +674,65 @@ mod tests {
         assert_eq!(project.image_path, image_path);
         assert_eq!(project.output_dir, temp_dir);
         assert_eq!(project.summary.image_size, (1000, 667));
+        fs::remove_dir_all(temp_dir).unwrap();
+    }
+
+    #[test]
+    fn replace_project_image_updates_background_without_changing_annotation() {
+        let temp_dir = temp_test_dir();
+        let first_image_path = temp_dir.join("input-a.png");
+        let second_image_path = temp_dir.join("input-b.png");
+        let annotation_path = temp_dir.join("annotation.json");
+        RgbaImage::from_pixel(1000, 667, Rgba([0, 0, 0, 255]))
+            .save(&first_image_path)
+            .unwrap();
+        RgbaImage::from_pixel(1000, 667, Rgba([20, 30, 40, 255]))
+            .save(&second_image_path)
+            .unwrap();
+        fs::write(&annotation_path, MINIMAL_FIXTURE).unwrap();
+        let mut project = load_project(ViewerArgs {
+            image_path: Some(first_image_path.clone()),
+            annotation_path,
+            output_dir: None,
+        })
+        .unwrap();
+
+        replace_project_image(&mut project, second_image_path.clone()).unwrap();
+
+        assert_eq!(project.image_path, second_image_path);
+        assert_eq!(project.image.dimensions(), (1000, 667));
+        assert_eq!(project.annotation.image.width_px, 1000);
+        assert_eq!(project.annotation.image.height_px, 667);
+        fs::remove_dir_all(temp_dir).unwrap();
+    }
+
+    #[test]
+    fn replace_project_image_rejects_dimension_mismatch() {
+        let temp_dir = temp_test_dir();
+        let first_image_path = temp_dir.join("input-a.png");
+        let wrong_image_path = temp_dir.join("wrong.png");
+        let annotation_path = temp_dir.join("annotation.json");
+        RgbaImage::from_pixel(1000, 667, Rgba([0, 0, 0, 255]))
+            .save(&first_image_path)
+            .unwrap();
+        RgbaImage::from_pixel(999, 667, Rgba([20, 30, 40, 255]))
+            .save(&wrong_image_path)
+            .unwrap();
+        fs::write(&annotation_path, MINIMAL_FIXTURE).unwrap();
+        let mut project = load_project(ViewerArgs {
+            image_path: Some(first_image_path.clone()),
+            annotation_path,
+            output_dir: None,
+        })
+        .unwrap();
+
+        let error = replace_project_image(&mut project, wrong_image_path).unwrap_err();
+
+        assert_eq!(project.image_path, first_image_path);
+        assert_eq!(
+            error.to_string(),
+            "image dimensions do not match annotation: expected 1000x667, got 999x667"
+        );
         fs::remove_dir_all(temp_dir).unwrap();
     }
 

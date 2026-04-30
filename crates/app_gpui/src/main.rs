@@ -1,7 +1,7 @@
 use app_gpui::{
     export_outputs, match_summary, preview_path_for_annotation, render_preview_png,
-    save_annotation_atomic, toggle_match_used_for_fit, DiagnosticsSummary, LayerState,
-    MatchSummary, ViewerArgs, ViewerError, ViewerProject, ViewerStyle,
+    replace_project_image, save_annotation_atomic, toggle_match_used_for_fit, DiagnosticsSummary,
+    LayerState, MatchSummary, ViewerArgs, ViewerError, ViewerProject, ViewerStyle,
 };
 use gpui::{
     div, img, prelude::*, px, rgb, size, App, Application, Bounds, Context, PathPromptOptions,
@@ -151,8 +151,7 @@ impl ViewerApp {
                 match result {
                     Ok(Ok(Some(paths))) => {
                         if let Some(path) = paths.into_iter().next() {
-                            this.pending_image_path = Some(path);
-                            this.try_load_pending_project();
+                            this.open_or_replace_image(path);
                         } else {
                             this.status = "No image selected".to_string();
                         }
@@ -166,6 +165,23 @@ impl ViewerApp {
         })
         .detach();
         cx.notify();
+    }
+
+    fn open_or_replace_image(&mut self, path: PathBuf) {
+        if let Some(project) = self.project.as_mut() {
+            match replace_project_image(project, path.clone()).and_then(|()| self.write_preview()) {
+                Ok(()) => {
+                    self.pending_image_path = Some(path.clone());
+                    self.status = format!("Background image replaced: {}", path.display());
+                }
+                Err(error) => {
+                    self.status = format!("Image replace failed: {error}");
+                }
+            }
+        } else {
+            self.pending_image_path = Some(path);
+            self.try_load_pending_project();
+        }
     }
 
     fn try_load_pending_project(&mut self) {
@@ -510,6 +526,10 @@ impl Render for ViewerApp {
                     .child(toolbar_button("Up", cx.listener(Self::pan_up)))
                     .child(toolbar_button("Down", cx.listener(Self::pan_down)))
                     .child(toolbar_button("Export", cx.listener(Self::export)))
+                    .child(toolbar_button(
+                        "Replace Image",
+                        cx.listener(Self::choose_image),
+                    ))
                     .child(
                         div()
                             .text_sm()
@@ -643,6 +663,7 @@ impl Render for ViewerApp {
                                 "export dir: {}",
                                 project.output_dir.display()
                             )))
+                            .child(label(format!("image: {}", project.image_path.display())))
                             .child(
                                 div()
                                     .mt_4()

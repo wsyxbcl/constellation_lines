@@ -406,6 +406,7 @@ Verification:
 - [x] Allow the GPUI app to start without CLI file arguments.
 - [x] Add native file selection for `annotation.json`.
 - [x] Add native file selection for render images when the annotation cannot infer one.
+- [x] Allow replacing the background JPEG/PNG while a project is already open.
 - [x] Keep CLI argument launch working for scripted workflows.
 
 Verification:
@@ -423,6 +424,7 @@ Verification notes:
 - `PYTHONPATH=python python -m pytest python` passes.
 - `app_gpui` now accepts no CLI arguments and shows an app-first open screen.
 - Native file selection can choose `annotation.json` first and then a render image when the annotation cannot infer one.
+- `Replace Image` swaps the current background image without reloading or mutating the annotation, while enforcing the annotation dimensions.
 - Existing `--image`, `--annotation`, and `--output-dir` launch arguments still work for scripts.
 
 ### M11: Profiling and Optional Rust Solver Kernels

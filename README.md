@@ -91,6 +91,10 @@ Choose `annotation.json` first. If the annotation records
 `image.render_image_path`, the image opens automatically. If that field is
 missing or stale, choose the render JPEG/PNG manually.
 
+While viewing a project, use `Replace Image` to swap the background JPEG/PNG
+without rerunning the solver. The replacement image must have the same pixel
+dimensions and geometry as the annotation.
+
 To open an existing solved annotation from a script:
 
 ```bash
@@ -103,6 +107,7 @@ cargo run -p app_gpui -- \
 The app supports:
 
 - native file selection for the annotation and render image;
+- background image replacement for same-geometry JPEG/PNG variants;
 - image preview with constellation overlay;
 - layer toggles for lines, detected stars, catalog stars, matches, and residuals;
 - line width, opacity, and white/warm/cyan color presets;
