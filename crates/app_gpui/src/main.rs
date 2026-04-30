@@ -1,5 +1,6 @@
 use app_gpui::{
-    export_outputs, render_preview_png, LayerState, ViewerArgs, ViewerError, ViewerProject,
+    export_outputs, preview_path_for_annotation, render_preview_png, LayerState, ViewerArgs,
+    ViewerError, ViewerProject,
 };
 use gpui::{
     div, img, prelude::*, px, rgb, size, App, Application, Bounds, Context, SharedString,
@@ -12,6 +13,7 @@ struct ViewerApp {
     project: ViewerProject,
     layers: LayerState,
     preview_path: PathBuf,
+    preview_generation: u64,
     zoom: f32,
     pan_x: f32,
     pan_y: f32,
@@ -20,13 +22,16 @@ struct ViewerApp {
 
 impl ViewerApp {
     fn new(project: ViewerProject) -> Result<Self, ViewerError> {
-        let preview_path = default_preview_path(&project);
+        let preview_generation = 0;
+        let preview_path =
+            preview_path_for_annotation(&project.annotation_path, preview_generation);
         let layers = LayerState::default();
         render_preview_png(&project, &layers, &preview_path)?;
         Ok(Self {
             project,
             layers,
             preview_path,
+            preview_generation,
             zoom: 0.12,
             pan_x: 0.0,
             pan_y: 0.0,
@@ -106,6 +111,9 @@ impl ViewerApp {
     }
 
     fn refresh_preview(&mut self, cx: &mut Context<Self>) {
+        self.preview_generation += 1;
+        self.preview_path =
+            preview_path_for_annotation(&self.project.annotation_path, self.preview_generation);
         match render_preview_png(&self.project, &self.layers, &self.preview_path) {
             Ok(()) => self.status = "Preview updated".to_string(),
             Err(error) => self.status = format!("Preview failed: {error}"),
@@ -339,12 +347,4 @@ fn format_optional(value: Option<f64>) -> String {
     value
         .map(|value| format!("{value:.3}"))
         .unwrap_or_else(|| "none".to_string())
-}
-
-fn default_preview_path(project: &ViewerProject) -> PathBuf {
-    project
-        .annotation_path
-        .parent()
-        .unwrap_or_else(|| std::path::Path::new("."))
-        .join("gpui-preview.png")
 }

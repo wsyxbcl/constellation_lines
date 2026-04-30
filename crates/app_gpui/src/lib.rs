@@ -166,6 +166,11 @@ pub fn default_export_paths(annotation_path: &Path) -> ExportPaths {
     }
 }
 
+pub fn preview_path_for_annotation(annotation_path: &Path, generation: u64) -> PathBuf {
+    let dir = annotation_path.parent().unwrap_or(Path::new("."));
+    dir.join(format!("gpui-preview-{generation:06}.png"))
+}
+
 pub fn export_outputs(project: &ViewerProject) -> Result<ExportPaths, ViewerError> {
     let paths = default_export_paths(&project.annotation_path);
     let options = RenderOptions::default();
@@ -463,6 +468,14 @@ mod tests {
             PathBuf::from("/tmp/sample/gpui-composite.png")
         );
         assert_eq!(paths.overlay, PathBuf::from("/tmp/sample/gpui-overlay.png"));
+    }
+
+    #[test]
+    fn preview_paths_include_generation_to_force_image_reload() {
+        assert_eq!(
+            preview_path_for_annotation(Path::new("/tmp/sample/annotation.json"), 7),
+            PathBuf::from("/tmp/sample/gpui-preview-000007.png")
+        );
     }
 
     #[test]
