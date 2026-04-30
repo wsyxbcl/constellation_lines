@@ -324,18 +324,29 @@ Verification notes:
 
 ### M9: Interactive Match Diagnostics
 
-- [ ] Display detected stars and catalog stars as separate layers.
-- [ ] Display matched star pairs.
-- [ ] Display residual vectors.
-- [ ] Allow disabling a bad matched control point.
-- [ ] Allow re-running residual/TPS correction after match usage changes.
-- [ ] Persist match usage state in `annotation.json` or a companion edit file.
+- [x] Display detected stars and catalog stars as separate layers.
+- [x] Display matched star pairs.
+- [x] Display residual vectors.
+- [x] Allow disabling a bad matched control point.
+- [x] Recompute residual metrics after match usage changes and mark stale TPS output invalid.
+- [x] Persist match usage state in `annotation.json`.
 
 Verification:
 
-- [ ] Disabling a control point updates diagnostics.
-- [ ] Re-export uses the updated control-point set.
-- [ ] Debug data remains inspectable after edits.
+- [x] Disabling a control point updates diagnostics.
+- [x] Re-export uses the updated control-point set for residual diagnostics.
+- [x] Debug data remains inspectable after edits.
+
+Verification notes:
+
+- `cargo fmt --all -- --check` passes.
+- `cargo clippy --workspace --all-targets -- -D warnings` passes.
+- `cargo test --workspace` passes.
+- `PYTHONPATH=python python -m pytest python` passes.
+- `cargo test -p app_gpui` passes with 12 unit tests, including match summary extraction, `used_for_fit` toggling, residual vector sync, stale TPS invalidation, invalid index errors, and atomic annotation save.
+- `timeout 30s cargo run -p app_gpui -- --image /tmp/constellation-lines-dsc03748/render.jpg --annotation /tmp/constellation-lines-dsc03748/tps-after-quality/annotation.json` reaches the GPUI event loop and is terminated by `timeout`.
+- M9 does not refit TPS in Rust. Match edits set `quality.rms_after_tps_px=null`, disable the existing residual correction, and record `match_editor: updated used_for_fit ... tps_stale=true`.
+- Wiring GPUI to Python TPS recompute remains future work.
 
 ### M10: Style and Export Polish
 
@@ -399,6 +410,7 @@ Verification:
 
 ## Future Work
 
+- Wire GPUI match edits to a Python residual/TPS recompute command.
 - Add full project files that bundle image paths, annotation data, mask path, style settings, and export settings.
 - Add batch mode after the single-image workflow is stable.
 - Add richer star catalog and constellation-label options.

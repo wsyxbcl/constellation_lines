@@ -1,6 +1,7 @@
 use annotation_schema::{AnnotationDocument, PointPx};
 use image::{DynamicImage, GenericImageView, Rgba, RgbaImage};
 use render_core::{render_composite, render_overlay, RenderOptions};
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use thiserror::Error;
@@ -22,6 +23,8 @@ pub enum ViewerError {
         actual_width: u32,
         actual_height: u32,
     },
+    #[error("match index {index} is out of range for {len} matches")]
+    MatchIndexOutOfRange { index: usize, len: usize },
     #[error(transparent)]
     Io(#[from] std::io::Error),
     #[error(transparent)]
@@ -127,6 +130,26 @@ pub struct ExportPaths {
     pub overlay: PathBuf,
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct MatchSummary {
+    pub index: usize,
+    pub total: usize,
+    pub detected_id: String,
+    pub catalog_id: String,
+    pub used_for_fit: bool,
+    pub residual_length_px: Option<f64>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct MatchEditSummary {
+    pub active_matches: usize,
+    pub total_matches: usize,
+    pub active_residual_vectors: usize,
+    pub rms_before_tps_px: Option<f64>,
+    pub max_residual_px: Option<f64>,
+    pub tps_stale: bool,
+}
+
 pub fn load_project(args: ViewerArgs) -> Result<ViewerProject, ViewerError> {
     if !args.annotation_path.exists() {
         return Err(ViewerError::AnnotationDoesNotExist(args.annotation_path));
@@ -169,6 +192,102 @@ pub fn default_export_paths(annotation_path: &Path) -> ExportPaths {
 pub fn preview_path_for_annotation(annotation_path: &Path, generation: u64) -> PathBuf {
     let dir = annotation_path.parent().unwrap_or(Path::new("."));
     dir.join(format!("gpui-preview-{generation:06}.png"))
+}
+
+pub fn match_summary(annotation: &AnnotationDocument, index: usize) -> Option<MatchSummary> {
+    let star_match = annotation.stars.matches.get(index)?;
+    let residual_length_px = star_match
+        .residual_px
+        .map(|residual| residual_length_px(residual.dx, residual.dy))
+        .filter(|value| value.is_finite());
+    Some(MatchSummary {
+        index,
+        total: annotation.stars.matches.len(),
+        detected_id: star_match.detected_id.clone(),
+        catalog_id: star_match.catalog_id.clone(),
+        used_for_fit: star_match.used_for_fit,
+        residual_length_px,
+    })
+}
+
+pub fn toggle_match_used_for_fit(
+    annotation: &mut AnnotationDocument,
+    index: usize,
+) -> Result<MatchEditSummary, ViewerError> {
+    let len = annotation.stars.matches.len();
+    let star_match = annotation
+        .stars
+        .matches
+        .get_mut(index)
+        .ok_or(ViewerError::MatchIndexOutOfRange { index, len })?;
+    star_match.used_for_fit = !star_match.used_for_fit;
+    Ok(recompute_match_diagnostics(annotation))
+}
+
+pub fn recompute_match_diagnostics(annotation: &mut AnnotationDocument) -> MatchEditSummary {
+    let usage_by_catalog_id: HashMap<String, bool> = annotation
+        .stars
+        .matches
+        .iter()
+        .map(|star_match| (star_match.catalog_id.clone(), star_match.used_for_fit))
+        .collect();
+    for vector in &mut annotation.diagnostics.residual_vectors {
+        if let Some(used_for_fit) = usage_by_catalog_id.get(&vector.catalog_id) {
+            vector.used_for_fit = *used_for_fit;
+        }
+    }
+
+    let active_lengths: Vec<f64> = annotation
+        .stars
+        .matches
+        .iter()
+        .filter(|star_match| star_match.used_for_fit)
+        .filter_map(|star_match| star_match.residual_px)
+        .map(|residual| residual_length_px(residual.dx, residual.dy))
+        .filter(|value| value.is_finite())
+        .collect();
+    annotation.quality.rms_before_tps_px = rms(&active_lengths);
+    annotation.quality.max_residual_px = active_lengths.iter().copied().reduce(f64::max);
+    annotation.quality.rms_after_tps_px = None;
+    if let Some(correction) = &mut annotation.projection.residual_correction {
+        correction.enabled = false;
+    }
+
+    let summary = MatchEditSummary {
+        active_matches: annotation
+            .stars
+            .matches
+            .iter()
+            .filter(|star_match| star_match.used_for_fit)
+            .count(),
+        total_matches: annotation.stars.matches.len(),
+        active_residual_vectors: annotation
+            .diagnostics
+            .residual_vectors
+            .iter()
+            .filter(|vector| vector.used_for_fit)
+            .count(),
+        rms_before_tps_px: annotation.quality.rms_before_tps_px,
+        max_residual_px: annotation.quality.max_residual_px,
+        tps_stale: true,
+    };
+    replace_match_editor_message(annotation, &summary);
+    summary
+}
+
+pub fn save_annotation_atomic(project: &ViewerProject) -> Result<(), ViewerError> {
+    project.annotation.validate_basic()?;
+    let annotation_path = &project.annotation_path;
+    let dir = annotation_path.parent().unwrap_or(Path::new("."));
+    let file_name = annotation_path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("annotation.json");
+    let temp_path = dir.join(format!(".{file_name}.tmp.{}", std::process::id()));
+    let json = serde_json::to_string_pretty(&project.annotation)?;
+    fs::write(&temp_path, json)?;
+    fs::rename(temp_path, annotation_path)?;
+    Ok(())
 }
 
 pub fn export_outputs(project: &ViewerProject) -> Result<ExportPaths, ViewerError> {
@@ -272,6 +391,30 @@ fn resolve_image_path(
     }
     let annotation_dir = args.annotation_path.parent().unwrap_or(Path::new("."));
     Ok(annotation_dir.join(path))
+}
+
+fn replace_match_editor_message(annotation: &mut AnnotationDocument, summary: &MatchEditSummary) {
+    let message = format!(
+        "match_editor: updated used_for_fit active={} total={} tps_stale={}",
+        summary.active_matches, summary.total_matches, summary.tps_stale
+    );
+    let messages = annotation
+        .diagnostics
+        .solver_messages
+        .get_or_insert_with(Vec::new);
+    messages.retain(|message| !message.starts_with("match_editor: updated used_for_fit"));
+    messages.push(message);
+}
+
+fn residual_length_px(dx: f64, dy: f64) -> f64 {
+    (dx * dx + dy * dy).sqrt()
+}
+
+fn rms(values: &[f64]) -> Option<f64> {
+    if values.is_empty() {
+        return None;
+    }
+    Some((values.iter().map(|value| value * value).sum::<f64>() / values.len() as f64).sqrt())
 }
 
 fn tps_status(annotation: &AnnotationDocument, messages: &[String]) -> String {
@@ -542,6 +685,110 @@ mod tests {
         fs::remove_dir_all(temp_dir).unwrap();
     }
 
+    #[test]
+    fn match_summary_reports_selected_match_details() {
+        let annotation: AnnotationDocument = serde_json::from_str(MINIMAL_FIXTURE).unwrap();
+
+        let summary = match_summary(&annotation, 0).unwrap();
+
+        assert_eq!(summary.index, 0);
+        assert_eq!(summary.total, 1);
+        assert_eq!(summary.detected_id, "detected-1");
+        assert_eq!(summary.catalog_id, "hip-1");
+        assert!(summary.used_for_fit);
+        assert_eq!(summary.residual_length_px, Some(2.5));
+        assert_eq!(match_summary(&annotation, 1), None);
+    }
+
+    #[test]
+    fn toggling_match_recomputes_metrics_and_syncs_residual_vectors() {
+        let mut annotation = annotation_with_two_matches();
+
+        let summary = toggle_match_used_for_fit(&mut annotation, 0).unwrap();
+
+        assert!(!annotation.stars.matches[0].used_for_fit);
+        assert!(annotation.stars.matches[1].used_for_fit);
+        assert!(!annotation.diagnostics.residual_vectors[0].used_for_fit);
+        assert!(annotation.diagnostics.residual_vectors[1].used_for_fit);
+        assert_eq!(summary.active_matches, 1);
+        assert_eq!(summary.total_matches, 2);
+        assert_eq!(summary.active_residual_vectors, 1);
+        assert_eq!(summary.rms_before_tps_px, Some(5.0));
+        assert_eq!(summary.max_residual_px, Some(5.0));
+        assert_eq!(annotation.quality.rms_before_tps_px, Some(5.0));
+        assert_eq!(annotation.quality.max_residual_px, Some(5.0));
+    }
+
+    #[test]
+    fn toggling_match_invalidates_stale_tps_and_records_message() {
+        let mut annotation = annotation_with_two_matches();
+        annotation.quality.rms_after_tps_px = Some(0.25);
+        annotation
+            .projection
+            .residual_correction
+            .as_mut()
+            .unwrap()
+            .enabled = true;
+
+        let summary = toggle_match_used_for_fit(&mut annotation, 0).unwrap();
+
+        assert!(summary.tps_stale);
+        assert_eq!(annotation.quality.rms_after_tps_px, None);
+        assert!(
+            !annotation
+                .projection
+                .residual_correction
+                .as_ref()
+                .unwrap()
+                .enabled
+        );
+        assert!(annotation
+            .diagnostics
+            .solver_messages
+            .as_ref()
+            .unwrap()
+            .iter()
+            .any(|message| message
+                == "match_editor: updated used_for_fit active=1 total=2 tps_stale=true"));
+    }
+
+    #[test]
+    fn toggling_invalid_match_returns_clear_error() {
+        let mut annotation: AnnotationDocument = serde_json::from_str(MINIMAL_FIXTURE).unwrap();
+
+        let error = toggle_match_used_for_fit(&mut annotation, 99).unwrap_err();
+
+        assert_eq!(
+            error.to_string(),
+            "match index 99 is out of range for 1 matches"
+        );
+    }
+
+    #[test]
+    fn save_annotation_atomic_writes_schema_valid_json() {
+        let temp_dir = temp_test_dir();
+        let image_path = temp_dir.join("input.png");
+        let annotation_path = temp_dir.join("annotation.json");
+        RgbaImage::from_pixel(1000, 667, Rgba([0, 0, 0, 255]))
+            .save(&image_path)
+            .unwrap();
+        fs::write(&annotation_path, MINIMAL_FIXTURE).unwrap();
+        let mut project = load_project(ViewerArgs {
+            image_path: Some(image_path),
+            annotation_path: annotation_path.clone(),
+        })
+        .unwrap();
+        toggle_match_used_for_fit(&mut project.annotation, 0).unwrap();
+
+        save_annotation_atomic(&project).unwrap();
+
+        let saved: AnnotationDocument =
+            serde_json::from_str(&fs::read_to_string(&annotation_path).unwrap()).unwrap();
+        saved.validate_basic().unwrap();
+        assert!(!saved.stars.matches[0].used_for_fit);
+        fs::remove_dir_all(temp_dir).unwrap();
+    }
+
     fn temp_test_dir() -> PathBuf {
         let temp_dir = std::env::temp_dir().join(format!(
             "constellation-lines-app-gpui-test-{}",
@@ -562,5 +809,68 @@ mod tests {
             serde_json::to_string_pretty(&value).unwrap(),
         )
         .unwrap();
+    }
+
+    fn annotation_with_two_matches() -> AnnotationDocument {
+        let mut value: serde_json::Value = serde_json::from_str(MINIMAL_FIXTURE).unwrap();
+        value["stars"]["detected"] = serde_json::json!([
+            {
+                "id": "detected-1",
+                "position_px": {"x": 510.0, "y": 320.0},
+                "brightness": 12345.0
+            },
+            {
+                "id": "detected-2",
+                "position_px": {"x": 100.0, "y": 200.0},
+                "brightness": 6789.0
+            }
+        ]);
+        value["stars"]["catalog"] = serde_json::json!([
+            {
+                "id": "hip-1",
+                "catalog": "hipparcos",
+                "ra_deg": 83.8221,
+                "dec_deg": 22.0145,
+                "magnitude": 1.2,
+                "projected_position_px": {"x": 512.0, "y": 318.5}
+            },
+            {
+                "id": "hip-2",
+                "catalog": "hipparcos",
+                "ra_deg": 84.0,
+                "dec_deg": 23.0,
+                "magnitude": 2.0,
+                "projected_position_px": {"x": 103.0, "y": 204.0}
+            }
+        ]);
+        value["stars"]["matches"] = serde_json::json!([
+            {
+                "detected_id": "detected-1",
+                "catalog_id": "hip-1",
+                "used_for_fit": true,
+                "residual_px": {"dx": -2.0, "dy": 1.5}
+            },
+            {
+                "detected_id": "detected-2",
+                "catalog_id": "hip-2",
+                "used_for_fit": true,
+                "residual_px": {"dx": -3.0, "dy": -4.0}
+            }
+        ]);
+        value["diagnostics"]["residual_vectors"] = serde_json::json!([
+            {
+                "catalog_id": "hip-1",
+                "from_px": {"x": 512.0, "y": 318.5},
+                "to_px": {"x": 510.0, "y": 320.0},
+                "used_for_fit": true
+            },
+            {
+                "catalog_id": "hip-2",
+                "from_px": {"x": 103.0, "y": 204.0},
+                "to_px": {"x": 100.0, "y": 200.0},
+                "used_for_fit": true
+            }
+        ]);
+        serde_json::from_value(value).unwrap()
     }
 }

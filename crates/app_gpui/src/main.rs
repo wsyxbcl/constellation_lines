@@ -1,6 +1,7 @@
 use app_gpui::{
-    export_outputs, preview_path_for_annotation, render_preview_png, LayerState, ViewerArgs,
-    ViewerError, ViewerProject,
+    export_outputs, match_summary, preview_path_for_annotation, render_preview_png,
+    save_annotation_atomic, toggle_match_used_for_fit, DiagnosticsSummary, LayerState,
+    MatchSummary, ViewerArgs, ViewerError, ViewerProject,
 };
 use gpui::{
     div, img, prelude::*, px, rgb, size, App, Application, Bounds, Context, SharedString,
@@ -14,6 +15,7 @@ struct ViewerApp {
     layers: LayerState,
     preview_path: PathBuf,
     preview_generation: u64,
+    selected_match_index: usize,
     zoom: f32,
     pan_x: f32,
     pan_y: f32,
@@ -32,6 +34,7 @@ impl ViewerApp {
             layers,
             preview_path,
             preview_generation,
+            selected_match_index: 0,
             zoom: 0.12,
             pan_x: 0.0,
             pan_y: 0.0,
@@ -110,21 +113,85 @@ impl ViewerApp {
         cx.notify();
     }
 
+    fn previous_match(&mut self, _: &gpui::ClickEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let total = self.project.annotation.stars.matches.len();
+        if total == 0 {
+            self.status = "No matches".to_string();
+        } else {
+            self.selected_match_index = (self.selected_match_index + total - 1) % total;
+            self.status = format!("Selected match {}", self.selected_match_index + 1);
+        }
+        cx.notify();
+    }
+
+    fn next_match(&mut self, _: &gpui::ClickEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let total = self.project.annotation.stars.matches.len();
+        if total == 0 {
+            self.status = "No matches".to_string();
+        } else {
+            self.selected_match_index = (self.selected_match_index + 1) % total;
+            self.status = format!("Selected match {}", self.selected_match_index + 1);
+        }
+        cx.notify();
+    }
+
+    fn toggle_selected_match(
+        &mut self,
+        _: &gpui::ClickEvent,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match toggle_match_used_for_fit(&mut self.project.annotation, self.selected_match_index) {
+            Ok(summary) => {
+                self.project.summary =
+                    DiagnosticsSummary::from_annotation(&self.project.annotation);
+                match self.write_preview() {
+                    Ok(()) => {
+                        self.status = format!(
+                            "Match usage updated: active {} / {}",
+                            summary.active_matches, summary.total_matches
+                        );
+                    }
+                    Err(error) => self.status = format!("Preview failed: {error}"),
+                }
+            }
+            Err(error) => self.status = format!("Match update failed: {error}"),
+        }
+        cx.notify();
+    }
+
+    fn save_annotation(&mut self, _: &gpui::ClickEvent, _: &mut Window, cx: &mut Context<Self>) {
+        match save_annotation_atomic(&self.project) {
+            Ok(()) => {
+                self.status = format!("Saved {}", self.project.annotation_path.display());
+            }
+            Err(error) => {
+                self.status = format!("Save failed: {error}");
+            }
+        }
+        cx.notify();
+    }
+
     fn refresh_preview(&mut self, cx: &mut Context<Self>) {
-        self.preview_generation += 1;
-        self.preview_path =
-            preview_path_for_annotation(&self.project.annotation_path, self.preview_generation);
-        match render_preview_png(&self.project, &self.layers, &self.preview_path) {
+        match self.write_preview() {
             Ok(()) => self.status = "Preview updated".to_string(),
             Err(error) => self.status = format!("Preview failed: {error}"),
         }
         cx.notify();
+    }
+
+    fn write_preview(&mut self) -> Result<(), ViewerError> {
+        self.preview_generation += 1;
+        self.preview_path =
+            preview_path_for_annotation(&self.project.annotation_path, self.preview_generation);
+        render_preview_png(&self.project, &self.layers, &self.preview_path)
     }
 }
 
 impl Render for ViewerApp {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let summary = &self.project.summary;
+        let selected_match = match_summary(&self.project.annotation, self.selected_match_index);
         let image_width = self.project.annotation.image.width_px as f32 * self.zoom;
         let image_height = self.project.annotation.image.height_px as f32 * self.zoom;
         div()
@@ -254,6 +321,27 @@ impl Render for ViewerApp {
                             .child(
                                 div()
                                     .mt_4()
+                                    .text_lg()
+                                    .font_weight(gpui::FontWeight::BOLD)
+                                    .child("Match"),
+                            )
+                            .child(toolbar_button(
+                                "Prev Match",
+                                cx.listener(Self::previous_match),
+                            ))
+                            .child(toolbar_button("Next Match", cx.listener(Self::next_match)))
+                            .child(toolbar_button(
+                                "Toggle Use",
+                                cx.listener(Self::toggle_selected_match),
+                            ))
+                            .child(toolbar_button(
+                                "Save Annotation",
+                                cx.listener(Self::save_annotation),
+                            ))
+                            .child(match_detail(selected_match))
+                            .child(
+                                div()
+                                    .mt_4()
                                     .text_xs()
                                     .text_color(rgb(0xb0b0b0))
                                     .child(self.status.clone()),
@@ -341,6 +429,31 @@ fn layer_button(
 
 fn label(text: String) -> impl IntoElement {
     div().text_sm().child(text)
+}
+
+fn match_detail(summary: Option<MatchSummary>) -> impl IntoElement {
+    let Some(summary) = summary else {
+        return div().text_sm().child("No match selected");
+    };
+    div()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .child(label(format!(
+            "match: {} / {}",
+            summary.index + 1,
+            summary.total
+        )))
+        .child(label(format!("detected: {}", summary.detected_id)))
+        .child(label(format!("catalog: {}", summary.catalog_id)))
+        .child(label(format!(
+            "used for fit: {}",
+            if summary.used_for_fit { "yes" } else { "no" }
+        )))
+        .child(label(format!(
+            "residual: {} px",
+            format_optional(summary.residual_length_px)
+        )))
 }
 
 fn format_optional(value: Option<f64>) -> String {
