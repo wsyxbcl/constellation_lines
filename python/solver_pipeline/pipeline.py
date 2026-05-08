@@ -221,9 +221,7 @@ def solve_to_annotation(options: SolverOptions) -> dict[str, Any]:
         distortion=[-0.5, 0],
         return_matches=True,
     )
-    for key in ("RA", "Dec", "Roll"):
-        if key not in solution:
-            raise RuntimeError(f"tetra3 solution missing required key: {key}")
+    validate_tetra3_solution(solution)
 
     focal_length_mm = options.focal_length_mm
     if focal_length_mm is None:
@@ -366,6 +364,15 @@ def _matched_star_count(solution: dict[str, Any]) -> int | None:
     if matched is None:
         return None
     return len(matched)
+
+
+def validate_tetra3_solution(solution: dict[str, Any]) -> None:
+    missing = [key for key in ("RA", "Dec", "Roll") if solution.get(key) is None]
+    if missing:
+        raise RuntimeError(
+            "tetra3 did not find a valid plate solution "
+            f"(missing {', '.join(missing)}); try a larger --solve-size"
+        )
 
 
 def _build_star_matching_from_solution(

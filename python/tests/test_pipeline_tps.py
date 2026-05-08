@@ -6,6 +6,7 @@ from solver_pipeline.pipeline import (
     append_tps_pipeline_diagnostics,
     lookup_tetra3_catalog_coordinates,
     star_matching_quality,
+    validate_tetra3_solution,
 )
 
 
@@ -89,3 +90,13 @@ def test_star_matching_quality_records_tps_after_rms_when_fitted():
     assert quality.rms_before_tps_px == 26.0
     assert quality.rms_after_tps_px == 0.5
     assert quality.max_residual_px == 40.0
+
+
+def test_validate_tetra3_solution_reports_empty_solution_clearly():
+    try:
+        validate_tetra3_solution({"RA": None, "Dec": None, "Roll": None})
+    except RuntimeError as error:
+        assert "tetra3 did not find a valid plate solution" in str(error)
+        assert "try a larger --solve-size" in str(error)
+    else:
+        raise AssertionError("expected empty tetra3 solution to fail")
