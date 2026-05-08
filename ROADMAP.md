@@ -429,6 +429,29 @@ Verification notes:
 - Small centered crops, for example `7968 x 5320` annotation coordinates replaced by a `7960 x 5312` JPEG, shift render-space coordinates in memory and record a `gpui: centered_crop_adapted ...` diagnostic.
 - Existing `--image`, `--annotation`, and `--output-dir` launch arguments still work for scripts.
 
+### R2: Linear TIFF Solver Input
+
+- [x] Allow the Python solver input path to be a linear `.tif` or `.tiff`.
+- [x] Keep camera RAW inputs on the existing rawpy path.
+- [x] Use TIFF pixels directly without applying display gamma.
+- [x] Use the green channel for RGB TIFF and the single plane for grayscale TIFF.
+- [x] Keep default Python tests free of rawpy/tetra3 runtime dependencies.
+- [x] Document RAW-or-TIFF solver input in README and workflow script help.
+
+Verification:
+
+- [x] `PYTHONPATH=python python -m pytest python` passes.
+- [x] Existing Rust checks still pass.
+
+Verification notes:
+
+- `PYTHONPATH=python python -m pytest python` passes with TIFF solver input helper tests.
+- `cargo fmt --all -- --check` passes.
+- `cargo clippy --workspace --all-targets -- -D warnings` passes.
+- `cargo test --workspace` passes.
+- `.tif` and `.tiff` solver inputs load through Pillow/NumPy and do not import rawpy.
+- Camera RAW solver inputs continue to load through rawpy postprocess.
+
 ### M11: Profiling and Optional Rust Solver Kernels
 
 - [ ] Profile the Python solver on representative images.

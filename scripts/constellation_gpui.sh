@@ -12,7 +12,7 @@ Runs the preview workflow:
   3. GPUI app opens the image and annotation
 
 Required:
-  --raw PATH                 RAW input used for solving
+  --raw PATH                 RAW or linear TIFF input used for solving
   --image PATH               Render JPEG/PNG with identical geometry
   --output-dir DIR           Directory for annotation and exports
   --focal-length-mm VALUE    Lens focal length for the solver

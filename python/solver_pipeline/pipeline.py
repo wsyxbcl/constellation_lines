@@ -23,6 +23,8 @@ from .star_matching import (
 )
 from .tps import TpsControlPoint, TpsOptions, fit_tps_correction
 
+TIFF_SOLVER_EXTENSIONS = {".tif", ".tiff"}
+
 
 @dataclass(frozen=True)
 class SolverOptions:
@@ -66,6 +68,65 @@ def resolve_pixel_size_mm(options: SolverOptions, raw_height_px: int) -> float:
     if options.sensor == "apsc":
         return 24 / raw_height_px / 1.55
     return 24 / raw_height_px
+
+
+def is_tiff_solver_input(path: str | Path) -> bool:
+    return Path(path).suffix.lower() in TIFF_SOLVER_EXTENSIONS
+
+
+def load_solver_luminance_image(path: str | Path) -> tuple[Any, int, int, str]:
+    """Load the solver luminance plane from RAW or linear TIFF input."""
+    import numpy as np
+
+    input_path = Path(path)
+    if is_tiff_solver_input(input_path):
+        from PIL import Image
+
+        with Image.open(input_path) as image:
+            pixels = np.array(image)
+        if pixels.ndim == 2:
+            luminance = pixels
+        elif pixels.ndim == 3 and pixels.shape[2] >= 2:
+            # Keep the existing RAW path convention: solve on the green channel.
+            luminance = pixels[:, :, 1]
+        elif pixels.ndim == 3 and pixels.shape[2] == 1:
+            luminance = pixels[:, :, 0]
+        else:
+            raise ValueError(f"unsupported TIFF solver image shape: {pixels.shape}")
+        plane = _to_solver_uint16(luminance, np)
+        height_px, width_px = plane.shape
+        return plane, width_px, height_px, "tiff_linear"
+
+    import rawpy
+
+    with rawpy.imread(str(input_path)) as raw_file:
+        raw_rgb = raw_file.postprocess(
+            gamma=(1, 1),
+            no_auto_bright=True,
+            output_bps=16,
+        )
+    raw_green = np.array(raw_rgb)[:, :, 1]
+    height_px, width_px = raw_green.shape
+    return raw_green, width_px, height_px, "rawpy_postprocess"
+
+
+def _to_solver_uint16(values: Any, np: Any) -> Any:
+    array = np.asarray(values)
+    if array.dtype == np.uint16:
+        return array
+    if np.issubdtype(array.dtype, np.floating):
+        finite = np.nan_to_num(array, nan=0.0, posinf=0.0, neginf=0.0)
+        max_value = float(finite.max()) if finite.size else 0.0
+        if max_value <= 1.0:
+            finite = finite * 65535.0
+        return np.clip(finite, 0.0, 65535.0).astype(np.uint16)
+    if np.issubdtype(array.dtype, np.integer):
+        info = np.iinfo(array.dtype)
+        clipped = np.clip(array, 0, info.max).astype(np.float64)
+        if info.max != 65535:
+            clipped *= 65535.0 / float(info.max)
+        return np.clip(clipped, 0.0, 65535.0).astype(np.uint16)
+    return np.asarray(array, dtype=np.uint16)
 
 
 def append_tps_pipeline_diagnostics(
@@ -128,7 +189,6 @@ def solve_to_annotation(options: SolverOptions) -> dict[str, Any]:
     # and CLI imports do not require RAW/tetra3 runtime packages.
     import numpy as np
     from PIL import Image
-    import rawpy
     import tetra3
 
     from .data_paths import default_constellation_lines_path
@@ -143,14 +203,9 @@ def solve_to_annotation(options: SolverOptions) -> dict[str, Any]:
     with Image.open(render_path) as image:
         render_width_px, render_height_px = image.size
 
-    with rawpy.imread(str(raw_path)) as raw_file:
-        raw_rgb = raw_file.postprocess(
-            gamma=(1, 1),
-            no_auto_bright=True,
-            output_bps=16,
-        )
-    raw_green = np.array(raw_rgb)[:, :, 1]
-    raw_height_px, raw_width_px = raw_green.shape
+    raw_green, raw_width_px, raw_height_px, solver_input_kind = (
+        load_solver_luminance_image(raw_path)
+    )
     if options.raw_iso_corr:
         # Retained as an explicit option, but M2 avoids EXIF dependency here.
         raw_green = raw_green.copy()
@@ -179,6 +234,10 @@ def solve_to_annotation(options: SolverOptions) -> dict[str, Any]:
 
     pixel_size_mm = resolve_pixel_size_mm(options, raw_height_px)
     solver_messages: list[str] = []
+    solver_messages.append(
+        "solver_input: "
+        f"type={solver_input_kind} width={raw_width_px} height={raw_height_px}"
+    )
     constellation_path = (
         Path(options.constellation_lines_path)
         if options.constellation_lines_path is not None

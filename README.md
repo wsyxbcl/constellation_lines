@@ -27,7 +27,7 @@ Install or provide:
 - Python 3.12 recommended;
 - Python solver dependencies such as `rawpy`, `tetra3`/`cedar-solve`, `numpy`,
   `scipy`, and `Pillow`;
-- a RAW file and a render JPEG/PNG with identical geometry.
+- a RAW or linear TIFF file plus a render JPEG/PNG with identical geometry.
 
 If your Python environment is in `py312`, pass `--python-bin py312/bin/python` to
 the workflow script.
@@ -72,12 +72,13 @@ scripts/constellation_gpui.sh --help
 
 ## Geometry Rules
 
-The RAW and render JPEG/PNG must have identical geometry. Do not crop, resize,
-rotate, apply perspective correction, apply lens correction, or otherwise warp the
-render image unless a later transform pipeline records that change.
+The solver input and render JPEG/PNG must have identical geometry. The solver
+input can be a camera RAW file or a linear TIFF. Do not crop, resize, rotate,
+apply perspective correction, apply lens correction, or otherwise warp the render
+image unless a later transform pipeline records that change.
 
-Source RAW/JPEG files are never modified. All generated files are written to
-`--output-dir`.
+Source RAW/TIFF/JPEG files are never modified. All generated files are written
+to `--output-dir`.
 
 ## GPUI App
 
@@ -168,6 +169,10 @@ PYTHONPATH=python python -m solver_pipeline solve \
 ```
 
 The CLI writes `annotation.json`; it does not draw into the JPEG.
+
+The first positional input may also be a linear `.tif` or `.tiff`. TIFF solving
+uses the TIFF pixels directly, taking the green channel for RGB data and the
+single plane for grayscale data.
 
 Pixel size precedence is:
 
